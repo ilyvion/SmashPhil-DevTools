@@ -68,7 +68,11 @@ internal class TestPlanManager : IDevToolWithMenu, ITestManager
       try
       {
         TestPlan testPlan = DirectXmlLoader.ItemFromXmlFile<TestPlan>(file.FullName);
-        if (testPlan.IsValid)
+        if (!testPlan.IsValid)
+        {
+          Log.Warning($"TestPlan {file.FullName} has no jobs; skipping.");
+        }
+        else
         {
           testPlan.FilePath = file.FullName;
           PlanModule module = new(mod, testPlan);

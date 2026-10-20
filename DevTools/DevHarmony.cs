@@ -134,6 +134,12 @@ internal static class DevHarmony
       if (Args == null || Args.mod != null)
         break;
     }
+
+    if (Args != null)
+    {
+      RunInBackground.Enable();
+    }
+
     if (Args is { mod: null })
     {
       CommandRunner.NothingToRun(Args, $"No loaded mod has the package id {Args.packageId}.");

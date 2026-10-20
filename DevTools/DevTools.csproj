@@ -7,7 +7,8 @@
     <RootNamespace>DevTools</RootNamespace>
     <AssemblyName>DevTools</AssemblyName>
 
-    <OutDir>$(ModDir)\1.7\Assemblies\</OutDir>
+    <OutDir>$(ModDir)\$(RimWorldVersion)\Assemblies\</OutDir>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,8 +17,25 @@
     </AssemblyAttribute>
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Lib.Harmony.Ref" Version="2.4.3" />
+  <PropertyGroup Condition=" '$(RimWorldVersion)' == '1.6' ">
+    <TargetFramework>net48</TargetFramework>
+    <DefineConstants>$(DefineConstants);v1_6</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(RimWorldVersion)' == '1.7' ">
+    <DefineConstants>$(DefineConstants);v1_7</DefineConstants>
+  </PropertyGroup>
+
+  <!-- The test manifest needs System.Text.Json and ScopedRollback needs ref fields, so both are 1.7 only -->
+  <ItemGroup Condition=" '$(RimWorldVersion)' == '1.6' ">
+    <Compile Remove="Testing/DataWriter.cs;Testing/IJsonSerializable.cs;Generated/ScopedRollback.cs" />
+  </ItemGroup>
+
+  <!-- Harmony is kept private so it doesn't flow into projects referencing DevTools, which bring their own -->
+  <ItemGroup Condition=" '$(RimWorldVersion)' == '1.6' ">
+    <PackageReference Include="Lib.Harmony.Ref" Version="2.4.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup Condition=" '$(RimWorldVersion)' == '1.7' ">
+    <PackageReference Include="Lib.Harmony" Version="3.0.*-*" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

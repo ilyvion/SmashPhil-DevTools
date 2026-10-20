@@ -17,8 +17,10 @@ internal sealed class ExpressionFilter
 
   public bool Filter(ITestFixture fixture, ITestFunction function)
   {
-    ArgumentNullException.ThrowIfNull(fixture);
-    ArgumentNullException.ThrowIfNull(function);
+    if (fixture == null)
+      throw new ArgumentNullException(nameof(fixture));
+    if (function == null)
+      throw new ArgumentNullException(nameof(function));
     return root.Evaluate(fixture, function);
   }
 
@@ -82,7 +84,7 @@ internal sealed class ExpressionFilter
 
         if (type is OperatorType.Equals or OperatorType.NotEquals
           ? string.Equals(candidate, value, StringComparison.OrdinalIgnoreCase)
-          : candidate.Contains(value, StringComparison.OrdinalIgnoreCase))
+          : candidate.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0)
         {
           matched = true;
           break;

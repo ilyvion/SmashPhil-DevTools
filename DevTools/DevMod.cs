@@ -5,7 +5,9 @@ using HarmonyLib;
 using JetBrains.Annotations;
 using UnityEngine;
 using Verse;
+#if v1_7
 using Waylith.Audio;
+#endif
 
 namespace DevTools;
 
@@ -20,7 +22,11 @@ internal sealed class DevMod : Mod
     }
     if (GenCommandLine.CommandLineArgPassed("--no-audio"))
     {
+#if v1_7
       AudioBackend.Current?.SetOutputPaused(true);
+#else
+      AudioListener.pause = true;
+#endif
     }
   }
 

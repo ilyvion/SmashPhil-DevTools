@@ -74,6 +74,12 @@ internal static partial class ExpressionGenerator
     return expressionTree;
   }
 
+#if v1_7
   [GeneratedRegex(ExpressionRegex, RegexOptions.IgnoreCase, "en-US")]
   private static partial Regex CompiledExpressionRegex();
+#else
+  private static readonly Regex compiledExpressionRegex = new(ExpressionRegex, RegexOptions.IgnoreCase);
+
+  private static Regex CompiledExpressionRegex() => compiledExpressionRegex;
+#endif
 }

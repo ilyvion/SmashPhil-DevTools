@@ -59,16 +59,20 @@ public sealed class TestFilter
 
   public static TestFilter operator +(TestFilter a, TestFilter b)
   {
-    ArgumentNullException.ThrowIfNull(a);
-    ArgumentNullException.ThrowIfNull(b);
+    if (a == null)
+      throw new ArgumentNullException(nameof(a));
+    if (b == null)
+      throw new ArgumentNullException(nameof(b));
     a.filters.AddRange(b.filters);
     return a;
   }
 
   public static TestFilter operator +(TestFilter a, FilterFunc func)
   {
-    ArgumentNullException.ThrowIfNull(a);
-    ArgumentNullException.ThrowIfNull(func);
+    if (a == null)
+      throw new ArgumentNullException(nameof(a));
+    if (func == null)
+      throw new ArgumentNullException(nameof(func));
     a.filters.Add(func);
     return a;
   }

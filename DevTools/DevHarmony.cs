@@ -124,6 +124,7 @@ internal static class DevHarmony
     if (Args != null)
     {
       RunInBackground.Enable();
+      MuteAudio.Enable();
     }
 
     if (Args is { mod: null })

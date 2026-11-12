@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Assertions;
 using Verse;
@@ -25,13 +26,22 @@ internal sealed class TestProcess
   private const string LogFileArg = "-logfile";
   private static readonly string[] InheritedArgs = ["-savedatafolder", LogFileArg];
 
-  // Parent launch flags passed on to the child; an unfocused child window idles instead of running its tests.
-  private static readonly string[] InheritedFlags = ["-NoWindow"];
+  // Parent launch flags passed on to the child; an unfocused child window idles instead of running its tests,
+  // and -NoFileLog keeps the child from writing the game's default Player.log.
+  private static readonly string[] InheritedFlags = ["-NoWindow", "-NoFileLog"];
+
+  // Without -logfile (RimWorld 1.7 has none), the child's stdout and stderr are written to
+  // Player-child<N>.log in the test log folder instead.
+  private const string ChildLogFileName = "Player";
+  private const string ChildLogFileExt = ".log";
+  private static readonly Regex TerminalEscapeCodes = new(@"\x1b\[[0-9;]*[A-Za-z]");
 
   // Passed to the child so it can identify itself among its siblings, e.g. in its own logging.
   private const string ChildIndexArg = "--child-index";
 
   private Process process;
+  private StreamWriter childLog;
+  private readonly object childLogLock = new();
   private bool timedOut;
 
   public ModContentPack mod;
@@ -63,6 +73,7 @@ internal sealed class TestProcess
 
     StringBuilder claBuilder = new();
     claBuilder.Append($"--pid \"{mod.PackageId}\" -e {ChildIndexArg} {job.childIndex}");
+    bool childHasLogFile = ContainsArg(job.commandLineArgs, LogFileArg);
     foreach (string arg in InheritedArgs)
     {
       if (ContainsArg(job.commandLineArgs, arg) || GetParentArgValue(arg) is not { } value)
@@ -72,6 +83,7 @@ internal sealed class TestProcess
       {
         value = Path.Combine(Path.GetDirectoryName(value) ?? "",
           $"{Path.GetFileNameWithoutExtension(value)}-child{job.childIndex}{Path.GetExtension(value)}");
+        childHasLogFile = true;
       }
       // The game only recognizes -savedatafolder in the -name=value form; -logfile takes a separate value.
       claBuilder.Append(arg == LogFileArg ? $" {arg} \"{value}\"" : $" {arg}=\"{value}\"");
@@ -95,7 +107,48 @@ internal sealed class TestProcess
     process.StartInfo.EnvironmentVariables[ChildVariable] = "1";
     process.StartInfo.CreateNoWindow = false;
     process.StartInfo.WindowStyle = ProcessWindowStyle.Minimized;
+    if (!childHasLogFile)
+      RedirectOutputToChildLog();
     Assert.IsTrue(process.Start(), "Process was unable to be started.");
+    if (childLog != null)
+    {
+      process.BeginOutputReadLine();
+      process.BeginErrorReadLine();
+    }
+  }
+
+  private void RedirectOutputToChildLog()
+  {
+    string folder = (DevHarmony.GetDevTool<TestPlanManager>(mod) as ITestManager)?.Config?.LogConfig?.folder;
+    if (folder.NullOrEmpty())
+      return;
+
+    string path = Path.Combine(folder, $"{ChildLogFileName}-child{job.childIndex}{ChildLogFileExt}");
+    Directory.CreateDirectory(folder);
+    childLog = new StreamWriter(path, append: false) { AutoFlush = true };
+    process.StartInfo.RedirectStandardOutput = true;
+    process.StartInfo.RedirectStandardError = true;
+    process.OutputDataReceived += WriteToChildLog;
+    process.ErrorDataReceived += WriteToChildLog;
+  }
+
+  private void WriteToChildLog(object sender, DataReceivedEventArgs e)
+  {
+    if (e.Data == null)
+      return;
+    lock (childLogLock)
+    {
+      childLog?.WriteLine(TerminalEscapeCodes.Replace(e.Data, ""));
+    }
+  }
+
+  private void CloseChildLog()
+  {
+    lock (childLogLock)
+    {
+      childLog?.Dispose();
+      childLog = null;
+    }
   }
 
   [OneTimeTearDown]
@@ -108,6 +161,7 @@ internal sealed class TestProcess
       Test.Fail("Killing process before it was able to finish.");
       Kill();
     }
+    CloseChildLog();
     process?.Dispose();
     process = null;
   }
@@ -133,6 +187,13 @@ internal sealed class TestProcess
     {
       Test.Fail("Timed Out...");
       Kill();
+    }
+    if (childLog != null)
+    {
+      // Waits for the redirected output to be fully read.
+      const int OutputDrainTimeOutMs = 10000;
+      process.WaitForExit(OutputDrainTimeOutMs);
+      CloseChildLog();
     }
     int exitCode = process.ExitCode;
     DevLog.Write($"Finished with exit code {exitCode}");

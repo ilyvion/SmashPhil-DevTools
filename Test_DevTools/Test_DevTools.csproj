@@ -5,6 +5,7 @@
     <AssemblyName>Test_DevTools</AssemblyName>
     <OutDir>$(ModDir)\1.7\Assemblies\</OutDir>
     <UseRimWorldRefs>true</UseRimWorldRefs>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

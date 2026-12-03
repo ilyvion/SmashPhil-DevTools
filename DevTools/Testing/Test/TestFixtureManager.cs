@@ -28,6 +28,7 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
   private ModContentPack mod;
   private readonly Dictionary<Assembly, ITestModule> modules = [];
   private readonly List<TestFixture> testFixtures = [];
+  private readonly Dictionary<string, int> fixtureCounts = [];
 
   private Dialog_TestExplorer testExplorer;
 
@@ -75,6 +76,13 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
 
     foreach (TestFixture fixture in TestExtensions.CreateAllFixtures(CreateFixture, type, constructors[0]))
     {
+      string fullName = fixture.FullName;
+      fixtureCounts.TryGetValue(fullName, out int count);
+      fixtureCounts[fullName] = ++count;
+      if (count > 1)
+      {
+        fixture.RepeatSuffix = $"#{count}";
+      }
       testFixtures.Add(fixture);
       fixture.AddFromType(type);
     }

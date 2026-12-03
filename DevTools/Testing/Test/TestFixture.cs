@@ -38,7 +38,14 @@ internal class TestFixture : ITestFixture
 
   object[] ITestCase.Args { get => Args; set => Args = value; }
 
-  public virtual string FullName => Args is { Length: > 0 } ? $"{Type.FullName}({SafeFormat.Values(Args, ",")})" : Type.FullName;
+  public virtual string FullName => Args is { Length: > 0 } ?
+    $"{Type.FullName}({SafeFormat.Values(Args, ",")}){RepeatSuffix}" :
+    $"{Type.FullName}{RepeatSuffix}";
+
+  /// <summary>
+  /// Tells apart fixtures with the same type name and argument text. Empty for the first one, then "#2", "#3", etc.
+  /// </summary>
+  public string RepeatSuffix { get; internal set; } = "";
 
   public virtual string Name { get; }
 

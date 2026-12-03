@@ -15,10 +15,13 @@ internal class Test_FixtureRegistration
     Assert.AreEqual(SameTextFixture.Values.Length, fixtures.Length);
     for (int i = 0; i < fixtures.Length; i++)
     {
-      Assert.AreEqual(fixtures[0].FullName, fixtures[i].FullName);
+      string suffix = i == 0 ? "" : $"#{i + 1}";
+      string fullName = $"{typeof(SameTextFixture).FullName}({SameTextFixture.Values[i]}){suffix}";
+      Assert.AreEqual(fullName, fixtures[i].FullName);
       Assert.AreEqual(1, fixtures[i].Args.Length);
       Assert.IsTrue(ReferenceEquals(SameTextFixture.Values[i], fixtures[i].Args[0]));
-      Assert.AreEqual(1, fixtures[i].TestFunctions.Count());
+      Assert.AreEqual(2, fixtures[i].TestFunctions.Count());
+      Assert.IsTrue(fixtures[i].TestFunctions.All(function => function.FullName == $"{fullName}.{function.Name}"));
     }
   }
 
@@ -59,6 +62,14 @@ internal class Test_FixtureRegistration
     private void ReceivesItsArgument()
     {
       Assert.IsTrue(Values.Contains(value));
+    }
+
+    [Test]
+    private void LabelIsNumberedWhenRepeated()
+    {
+      int index = Array.IndexOf(Values, value);
+      string suffix = index == 0 ? "" : $"#{index + 1}";
+      Assert.AreEqual($"{nameof(SameTextFixture)}({value}){suffix}", Test.Current.Parent.Label);
     }
   }
 

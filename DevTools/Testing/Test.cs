@@ -382,10 +382,11 @@ public static class Test
     {
       get
       {
+        string suffix = (TestCase as TestFixture)?.RepeatSuffix;
         if (TestCase is not ITestFixture { Args.Length: > 0 })
-          return field;
+          return $"{field}{suffix}";
 
-        return $"{field}({SafeFormat.Values(TestCase.Args, ", ")})";
+        return $"{field}({SafeFormat.Values(TestCase.Args, ", ")}){suffix}";
       }
     }
 

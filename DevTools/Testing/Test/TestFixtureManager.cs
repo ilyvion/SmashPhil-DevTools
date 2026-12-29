@@ -27,7 +27,8 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
 
   private ModContentPack mod;
   private readonly Dictionary<Assembly, ITestModule> modules = [];
-  private readonly Dictionary<string, TestFixture> testFixtures = [];
+  private readonly List<TestFixture> testFixtures = [];
+  private readonly Dictionary<string, int> fixtureCounts = [];
 
   private Dialog_TestExplorer testExplorer;
 
@@ -37,7 +38,7 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
 
   ITestConfig ITestManager.Config => Config;
 
-  public IEnumerable<ITestFixture> TestFixtures => testFixtures.Values;
+  public IEnumerable<ITestFixture> TestFixtures => testFixtures;
 
   string IDevToolWithMenu.Name => ManagerName;
 
@@ -75,12 +76,14 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
 
     foreach (TestFixture fixture in TestExtensions.CreateAllFixtures(CreateFixture, type, constructors[0]))
     {
-      string key = $"{type.Namespace}.{fixture.Name}";
-      if (fixture.Args.Length > 0)
+      string fullName = fixture.FullName;
+      fixtureCounts.TryGetValue(fullName, out int count);
+      fixtureCounts[fullName] = ++count;
+      if (count > 1)
       {
-        key += $"({SafeFormat.Values(fixture.Args, ",")})";
+        fixture.RepeatSuffix = $"#{count}";
       }
-      testFixtures.TryAdd(key, fixture);
+      testFixtures.Add(fixture);
       fixture.AddFromType(type);
     }
     return true;
@@ -94,7 +97,7 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
   bool IDevTool.Init(ModContentPack modContentPack)
   {
     mod = modContentPack;
-    foreach (TestFixture testGroup in testFixtures.Values)
+    foreach (TestFixture testGroup in testFixtures)
     {
       testGroup.SortByExecutionPriority();
     }
@@ -104,11 +107,6 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
 
     Test.Discover(this);
     return true;
-  }
-
-  internal bool TryGetTestFixture(string fullName, out TestFixture testGroup)
-  {
-    return testFixtures.TryGetValue(fullName, out testGroup);
   }
 
   void ITestManager.OnTestRunnerStart()

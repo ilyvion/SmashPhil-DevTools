@@ -30,8 +30,10 @@ public sealed class TestRunner
 
   private TestFilter testFilter = new();
 
+#if v1_7
   private int tcpPort;
   private string tcpSessionId;
+#endif
   private Map currentMap;
   private TransitionState state = TransitionState.Idle;
 
@@ -65,11 +67,13 @@ public sealed class TestRunner
     testFilter += function;
   }
 
+#if v1_7
   public void AddTcpConnection(int port, string sessionId)
   {
     tcpPort = port;
     tcpSessionId = sessionId;
   }
+#endif
 
   public void AddTestActions(ITestActions testActions)
   {
@@ -124,7 +128,9 @@ public sealed class TestRunner
   private IEnumerator TestRoutine(TestFilter filter)
   {
     Stopwatch stopwatch = new();
+#if v1_7
     using var tcp = tcpPort != 0 ? new TcpBridge(tcpPort, tcpSessionId, stopwatch) : null;
+#endif
     stopwatch.Start();
 
     ITestConfig config = testManager.Config;
@@ -291,7 +297,9 @@ public sealed class TestRunner
             } while (attempts <= maxRetries && function.Status is Status.Failed);
 
             report.Add(function);
+#if v1_7
             tcp?.SendResult(function);
+#endif
 
             if (ShouldStop(function))
               break;

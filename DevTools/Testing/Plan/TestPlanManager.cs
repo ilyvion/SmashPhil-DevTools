@@ -20,7 +20,9 @@ internal class TestPlanManager : IDevToolWithMenu, ITestManager
 
   string ITestManager.ConfigName => "TestPlanConfig";
 
-  ITestConfig ITestManager.Config { get; } = new TestConfig();
+  private TestConfig config = new();
+
+  ITestConfig ITestManager.Config => config;
 
   public IEnumerable<ITestFixture> TestFixtures
   {
@@ -38,6 +40,7 @@ internal class TestPlanManager : IDevToolWithMenu, ITestManager
 
   bool IDevTool.Init(ModContentPack mod)
   {
+    config = this.LoadConfig<TestConfig>(mod);
     testPlans = LoadTestPlans(mod);
     if (testPlans.NullOrEmpty())
       return false;
@@ -65,12 +68,18 @@ internal class TestPlanManager : IDevToolWithMenu, ITestManager
       try
       {
         TestPlan testPlan = DirectXmlLoader.ItemFromXmlFile<TestPlan>(file.FullName);
-        if (testPlan.IsValid)
+        if (!testPlan.IsValid)
+        {
+          Log.Warning($"TestPlan {file.FullName} has no jobs; skipping.");
+        }
+        else
         {
           testPlan.FilePath = file.FullName;
           PlanModule module = new(mod, testPlan);
-          foreach (TestPlanJob job in testPlan.jobs)
+          for (int i = 0; i < testPlan.jobs.Count; i++)
           {
+            TestPlanJob job = testPlan.jobs[i];
+            job.childIndex = i;
             TestPlanFixture fixture = new(module, job);
             fixture.MetaData.Load(typeof(TestProcess));
             fixture.Args = [];
@@ -110,6 +119,10 @@ internal class TestPlanManager : IDevToolWithMenu, ITestManager
     if (DevHarmony.Args is { exitOnFinish: true })
     {
       bool anyFailed = TestFixtures.Any(group => group.Status == Status.Failed);
+      // Distinct from "Test runner finished." (written by TestFixtureManager/SmokeTestManager) so a
+      // multi-job plan's Test.log has one unambiguous line for the plan's own overall result, even
+      // though a job may itself run a nested unit-test suite that writes its own "Test runner finished." line.
+      DevLog.Write($"Test plan finished. Result: {(anyFailed ? "Failed" : "Passed")}");
       Application.Quit(anyFailed ? 1 : 0);
       return;
     }

@@ -2,7 +2,9 @@
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Assertions;
 using Verse;
@@ -13,9 +15,33 @@ namespace DevTools.Testing;
 // separately, while this fixture waits for the process to exit.
 internal sealed class TestProcess
 {
+  // Set in the child's environment so it can tell it was started by a test plan.
+  internal const string ChildVariable = "DEVTOOLS_TEST_CHILD";
+
   private const int DefaultTimeOut = 600; // 10 minutes
 
+  // Parent launch arguments that the child must share to use the same save/config/log locations.
+  // The log file is suffixed with the job's child index so siblings from the same plan don't
+  // overwrite each other's log.
+  private const string LogFileArg = "-logfile";
+  private static readonly string[] InheritedArgs = ["-savedatafolder", LogFileArg];
+
+  // Parent launch flags passed on to the child; an unfocused child window idles instead of running its tests,
+  // and -NoFileLog keeps the child from writing the game's default Player.log.
+  private static readonly string[] InheritedFlags = ["-NoWindow", "-NoFileLog"];
+
+  // Without -logfile (RimWorld 1.7 has none), the child's stdout and stderr are written to
+  // Player-child<N>.log in the test log folder instead.
+  private const string ChildLogFileName = "Player";
+  private const string ChildLogFileExt = ".log";
+  private static readonly Regex TerminalEscapeCodes = new(@"\x1b\[[0-9;]*[A-Za-z]");
+
+  // Passed to the child so it can identify itself among its siblings, e.g. in its own logging.
+  private const string ChildIndexArg = "--child-index";
+
   private Process process;
+  private StreamWriter childLog;
+  private readonly object childLogLock = new();
   private bool timedOut;
 
   public ModContentPack mod;
@@ -46,7 +72,27 @@ internal sealed class TestProcess
       throw new InvalidOperationException("No process path available, test process must launch from within RimWorld.");
 
     StringBuilder claBuilder = new();
-    claBuilder.Append($"--pid \"{mod.PackageId}\" -e");
+    claBuilder.Append($"--pid \"{mod.PackageId}\" -e {ChildIndexArg} {job.childIndex}");
+    bool childHasLogFile = ContainsArg(job.commandLineArgs, LogFileArg);
+    foreach (string arg in InheritedArgs)
+    {
+      if (ContainsArg(job.commandLineArgs, arg) || GetParentArgValue(arg) is not { } value)
+        continue;
+
+      if (arg == LogFileArg)
+      {
+        value = Path.Combine(Path.GetDirectoryName(value) ?? "",
+          $"{Path.GetFileNameWithoutExtension(value)}-child{job.childIndex}{Path.GetExtension(value)}");
+        childHasLogFile = true;
+      }
+      // The game only recognizes -savedatafolder in the -name=value form; -logfile takes a separate value.
+      claBuilder.Append(arg == LogFileArg ? $" {arg} \"{value}\"" : $" {arg}=\"{value}\"");
+    }
+    foreach (string flag in InheritedFlags)
+    {
+      if (!ContainsArg(job.commandLineArgs, flag) && HasParentFlag(flag))
+        claBuilder.Append($" {flag}");
+    }
     if (!job.commandLineArgs.NullOrEmpty())
     {
       claBuilder.Append($" {job.commandLineArgs}");
@@ -57,9 +103,52 @@ internal sealed class TestProcess
     process = new Process();
     process.StartInfo.FileName = fileName;
     process.StartInfo.Arguments = claBuilder.ToString();
+    process.StartInfo.UseShellExecute = false;
+    process.StartInfo.EnvironmentVariables[ChildVariable] = "1";
     process.StartInfo.CreateNoWindow = false;
     process.StartInfo.WindowStyle = ProcessWindowStyle.Minimized;
+    if (!childHasLogFile)
+      RedirectOutputToChildLog();
     Assert.IsTrue(process.Start(), "Process was unable to be started.");
+    if (childLog != null)
+    {
+      process.BeginOutputReadLine();
+      process.BeginErrorReadLine();
+    }
+  }
+
+  private void RedirectOutputToChildLog()
+  {
+    string folder = (DevHarmony.GetDevTool<TestPlanManager>(mod) as ITestManager)?.Config?.LogConfig?.folder;
+    if (folder.NullOrEmpty())
+      return;
+
+    string path = Path.Combine(folder, $"{ChildLogFileName}-child{job.childIndex}{ChildLogFileExt}");
+    Directory.CreateDirectory(folder);
+    childLog = new StreamWriter(path, append: false) { AutoFlush = true };
+    process.StartInfo.RedirectStandardOutput = true;
+    process.StartInfo.RedirectStandardError = true;
+    process.OutputDataReceived += WriteToChildLog;
+    process.ErrorDataReceived += WriteToChildLog;
+  }
+
+  private void WriteToChildLog(object sender, DataReceivedEventArgs e)
+  {
+    if (e.Data == null)
+      return;
+    lock (childLogLock)
+    {
+      childLog?.WriteLine(TerminalEscapeCodes.Replace(e.Data, ""));
+    }
+  }
+
+  private void CloseChildLog()
+  {
+    lock (childLogLock)
+    {
+      childLog?.Dispose();
+      childLog = null;
+    }
   }
 
   [OneTimeTearDown]
@@ -72,6 +161,7 @@ internal sealed class TestProcess
       Test.Fail("Killing process before it was able to finish.");
       Kill();
     }
+    CloseChildLog();
     process?.Dispose();
     process = null;
   }
@@ -98,9 +188,47 @@ internal sealed class TestProcess
       Test.Fail("Timed Out...");
       Kill();
     }
+    if (childLog != null)
+    {
+      // Waits for the redirected output to be fully read.
+      const int OutputDrainTimeOutMs = 10000;
+      process.WaitForExit(OutputDrainTimeOutMs);
+      CloseChildLog();
+    }
     int exitCode = process.ExitCode;
     DevLog.Write($"Finished with exit code {exitCode}");
     Expect.AreEqual(expected: 0, exitCode, $"Process exited with code {exitCode}");
+  }
+
+  private static bool ContainsArg(string args, string name)
+  {
+    return !args.NullOrEmpty() &&
+           args.Split(' ').Any(a => IsArg(a, name));
+  }
+
+  private static string GetParentArgValue(string name)
+  {
+    string[] args = Environment.GetCommandLineArgs();
+    for (int i = 1; i < args.Length; i++)
+    {
+      if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+        return i + 1 < args.Length ? args[i + 1] : null;
+      if (args[i].StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))
+        return args[i].Substring(name.Length + 1);
+    }
+    return null;
+  }
+
+  private static bool HasParentFlag(string name)
+  {
+    return Environment.GetCommandLineArgs().Skip(1)
+      .Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+  }
+
+  private static bool IsArg(string arg, string name)
+  {
+    return string.Equals(arg, name, StringComparison.OrdinalIgnoreCase) ||
+           arg.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase);
   }
 
   private void Kill()

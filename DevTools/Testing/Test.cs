@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -133,11 +134,14 @@ public static class Test
   internal static void LogResults(ITestFixture fixture, List<ITestFunction> functions)
   {
     ITestGroup fixtureGroup = GetEntry(fixture);
-    Log(fixtureGroup, StatusMessage(fixtureGroup));
+    double totalMilliseconds = 0;
+    foreach (ITestFunction function in functions)
+      totalMilliseconds += GetEntry(function).Duration.Total;
+    Log(fixtureGroup, StatusMessage(fixtureGroup, totalMilliseconds));
     foreach (ITestFunction function in functions)
     {
       ITestGroup functionGroup = GetEntry(function);
-      Log(functionGroup, "--\t" + StatusMessage(functionGroup));
+      Log(functionGroup, "--\t" + StatusMessage(functionGroup, functionGroup.Duration.Total));
     }
     Log(fixtureGroup, string.Empty); // newline if fixture logged
     return;
@@ -160,7 +164,7 @@ public static class Test
     }
   }
 
-  internal static string StatusMessage(this ITestGroup group)
+  internal static string StatusMessage(this ITestGroup group, double milliseconds)
   {
     const string FailedLabel = "[Failed]";
     const string CanceledLabel = "[Canceled]";
@@ -180,7 +184,7 @@ public static class Test
       Status.NotRun => $"{NotRunLabel}   ",
       _ => throw new NotImplementedException(nameof(Status)),
     });
-    statusBuilder.Append($" {group.Label}");
+    statusBuilder.Append($" {group.Label} ({milliseconds.ToString("0", CultureInfo.InvariantCulture)} ms)");
     if (group.Status is Status.Failed)
     {
       if (!group.TestContext.NullOrEmpty())
@@ -220,6 +224,54 @@ public static class Test
     public void Dispose()
     {
       EndGroup();
+    }
+  }
+
+  /// <summary>
+  /// Results of a group and all of its parents at the time of creation.
+  /// </summary>
+  internal sealed class ResultSnapshot
+  {
+    private readonly List<Entry> entries = [];
+
+    public ResultSnapshot([NotNull] ITestGroup group)
+    {
+      for (ITestGroup current = group; current != null; current = current.Parent)
+      {
+        entries.Add(new Entry(current));
+      }
+    }
+
+    public void Restore()
+    {
+      // Setters propagate to parents, so each parent must be restored after its child.
+      foreach (Entry entry in entries)
+      {
+        entry.Restore();
+      }
+    }
+
+    private readonly struct Entry(ITestGroup group)
+    {
+      private readonly ITestGroup group = group;
+      private readonly Status status = group.Status;
+      private readonly string testContext = group.TestContext;
+      private readonly string failLabel = group.FailLabel;
+      private readonly string failMessage = group.FailMessage;
+      private readonly Exception exception = group.Exception;
+      private readonly string stackTrace = group.StackTrace;
+
+      public void Restore()
+      {
+        // Status can only be elevated, so it has to be reset first.
+        group.Reset();
+        group.Status = status;
+        group.TestContext = testContext;
+        group.FailLabel = failLabel;
+        group.FailMessage = failMessage;
+        group.Exception = exception;
+        group.StackTrace = stackTrace;
+      }
     }
   }
 
@@ -511,6 +563,7 @@ public static class Test
     public void Reset()
     {
       Status = Status.NotRun;
+      Duration = default;
       TestContext = null;
       FailLabel = null;
       FailMessage = null;

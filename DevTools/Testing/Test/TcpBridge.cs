@@ -25,7 +25,9 @@ internal class TcpBridge : IDisposable
     writer = new StreamWriter(client.GetStream()) { AutoFlush = true };
   }
 
-  public void SendResult(ITestFunction function)
+  /// <param name="function">Finished or skipped test.</param>
+  /// <param name="message">Message to send instead of the test's own failure message.</param>
+  public void SendResult(ITestFunction function, string message = null)
   {
     ITestGroup group = Test.GetEntry(function);
     writer.WriteLine(JsonSerializer.Serialize(new TestMessage
@@ -36,7 +38,7 @@ internal class TcpBridge : IDisposable
       FullName = function.FullName,
       Status = function.Status,
       Duration = group.Duration.ElapsedMilliseconds,
-      Message = group.FailMessage,
+      Message = message ?? group.FailMessage,
       StackTrace = group.StackTrace,
       Source = function.Module.Source
     }));

@@ -224,11 +224,7 @@ public sealed class TestRunner
         if (sceneChangeFailed)
         {
           Test.Fail($"Unable to transition scene to {fixture.TestType}");
-          foreach (ITestFunction function in functions)
-          {
-            using Test.Scope fns = new(function);
-            Test.Current.Status = Status.Skipped;
-          }
+          SkipAll(fixture, functions);
           Test.LogResults(fixture, functions);
           continue;
         }
@@ -248,12 +244,14 @@ public sealed class TestRunner
           if (!RunPreTestActions(fixture))
           {
             Test.Fail($"Failed pre-test actions for {fixture.Name}!");
+            SkipAll(fixture, functions);
             continue;
           }
 
           if (!fixture.OneTimeSetUp(instance))
           {
             Test.Fail($"Failed to set up {fixture.Name}!");
+            SkipAll(fixture, functions);
             continue;
           }
 
@@ -348,6 +346,25 @@ public sealed class TestRunner
     DevLog.Write($"Tests finished in {stopwatch.ElapsedMilliseconds} ms with {report}");
     testManager.OnTestRunnerEnd();
     yield break;
+
+    // Skips the tests of a fixture that failed before any of them could run.
+    void SkipAll(ITestFixture fixture, List<ITestFunction> functions)
+    {
+#if v1_7
+      ITestGroup fixtureGroup = Test.GetEntry(fixture);
+      string reason = $"{fixtureGroup.FailLabel}{Environment.NewLine}{fixtureGroup.FailMessage}".Trim();
+#endif
+      foreach (ITestFunction function in functions)
+      {
+        using (new Test.Scope(function))
+        {
+          Test.Current.Status = Status.Skipped;
+        }
+#if v1_7
+        tcp?.SendResult(function, reason);
+#endif
+      }
+    }
 
     static void ResetAll(IEnumerable<(ITestFixture, List<ITestFunction>)> tests)
     {

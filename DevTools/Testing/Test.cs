@@ -562,6 +562,7 @@ public static class Test
     public void Reset()
     {
       Status = Status.NotRun;
+      Duration = default;
       TestContext = null;
       FailLabel = null;
       FailMessage = null;

@@ -38,7 +38,8 @@
     <PackageReference Include="Lib.Harmony.Ref" Version="2.4.3" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup Condition=" '$(RimWorldVersion)' == '1.7' ">
-    <PackageReference Include="Lib.Harmony" Version="3.0.*-*" ExcludeAssets="runtime" PrivateAssets="all" />
+    <!-- Players run the Harmony mod's version. API that is newer than that compiles, but fails in the game. -->
+    <PackageReference Include="Lib.Harmony" Version="[3.0.0-rc.13]" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

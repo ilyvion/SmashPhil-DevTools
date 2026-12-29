@@ -1,7 +1,7 @@
 ---
 name: fork-branches
 description: |
-  Use when committing any change to this DevTools fork, when the user asks to sync with or pull in Phil's upstream (`phil/develop`), or when a branch of the fork may have been merged upstream.
+  Use when adding a feature to this DevTools fork, improving or fixing an existing one, or committing any other change to it, when the user asks to sync with or pull in Phil's upstream (`phil/develop`), or when a branch of the fork may have been merged upstream.
   - Puts each change on its `fork/*` branch and merges it into `develop`.
   - Rebuilds `develop` from upstream's new HEAD and the fork's branches, retires branches that upstream has made obsolete, verifies the result on RimWorld 1.6 and 1.7, and brings the documentation up to date.
   - Any additional instructions provided are also taken into account.
@@ -12,20 +12,29 @@ argument-hint: "[ADDITIONAL-INSTRUCTIONS...]"
 
 Additional instructions: $ARGUMENTS
 
-`develop` is `phil/develop`'s HEAD with every local `fork/*` branch merged onto it, and nothing else. The branches are never rebased, so their commits keep their hashes. `develop` gets new ones at each rebuild.
+`develop` is `phil/develop`'s HEAD with the `fork/*` branches merged onto it, and nothing else. The branches are never rebased, so their commits keep their hashes. `develop` gets new ones at each rebuild.
+
+`branches.txt` in this folder lists the branches in the order they are merged, with the theme of each. Every rebuild follows it, so `develop` keeps the same shape. The script stops when the list and the branches that exist differ.
 
 `fork_branches.py` in this folder does the mechanical part. Run it with `--help` for its options. `RW` below is `/home/alex/Documents/Projects/RimWorld`.
 
-## Commit a change
+## Add a feature, or improve or fix an existing one
+
+The commit goes to the branch the change belongs to, and that branch is then merged onto `develop`. The script does both in one step.
 
 1. Edit and test in this directory with `develop` checked out, since the mods build from it.
-2. Choose the branch by theme: `git branch --list 'fork/*'` and `git log phil/develop..<branch>`. Create a new one with `--new` for a new theme. If the change needs code from another branch, start it from that one: `--new fork/<other>`.
+2. Choose the branch:
+   - **It improves or fixes something the fork added:** the branch that added it. `git log --oneline phil/develop..fork/<name> -- <path>` shows which one has the commits.
+   - **It is new, but fits a theme in `branches.txt`:** that theme's branch.
+   - **It belongs to none of them:** a new branch. Add it to `branches.txt` with its theme: after the branch it starts from, if any, and before `fork/tooling`, which stays last. Otherwise put it after the existing ones, and don't reorder those. Pass `--new` in step 3, or `--new fork/<other>` if the change needs code from another branch. Then commit `branches.txt` to `fork/tooling` in the same way.
 3. Commit with the script instead of `git commit`. List every changed file, new and deleted ones included:
    ```bash
    .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
    ```
    If the change doesn't apply to the branch, it needs code from another branch: use that branch, or a new one that starts from it. A change that belongs to several branches is one commit per branch, each with its own files.
 4. Update the reference docs as `CLAUDE.md` says.
+
+The merges made this way are on top of `develop` in the order the changes were made. The next rebuild replaces them with a single merge per branch, in the order of `branches.txt`.
 
 ## Rebuild develop when upstream updates
 
@@ -41,8 +50,8 @@ Prefer upstream's version when both solve the problem equally well. If dropping 
 
 ### 2. Retire what upstream covers
 
-- **A whole branch:** pass `--retire fork/<name>` to `rebuild`. It is left out and renamed to `retired/<name>`.
-- **Part of a branch:** create a new branch from `phil/develop` in a worktree of its own, cherry-pick the commits that are still needed, and retire the old branch.
+- **A whole branch:** remove it from `branches.txt`, commit that to `fork/tooling`, and pass `--retire fork/<name>` to `rebuild`. It is left out and renamed to `retired/<name>`.
+- **Part of a branch:** create a new branch from `phil/develop` in a worktree of its own, cherry-pick the commits that are still needed, put it in the old one's place in `branches.txt`, and retire the old branch.
 
 Don't delete branches, here or on `origin`, unless the user asks.
 
@@ -51,7 +60,7 @@ Don't delete branches, here or on `origin`, unless the user asks.
 `git status -s` must show no changes to tracked files. If it does, ask the user what to do with them. Then run `fork_branches.py rebuild`, in one foreground Bash call with `timeout: 600000`. The mods keep building from the old `develop` until everything has been merged and built.
 
 - **A conflict:** resolve it in the worktree the script names, so that both upstream's intent and the branch's intent survive. Stage the files and run `rebuild --continue`. The resolution is recorded and reused in later rebuilds; the script prints reused ones, so check them.
-- **A failed build:** upstream targets 1.7 only, so its new code can break the 1.6 build (net48, 1.6 game API) without a conflict. Run `rebuild --abort`, and fix it in a commit on a branch, made in a worktree of its own. If the fix touches code that only upstream's new version has, it needs a new branch that starts from `phil/develop`. `v1_6` and `v1_7` are the preprocessor symbols, and `DevTools.csproj` lists the files left out on 1.6. Then rebuild again.
+- **A failed build:** upstream targets 1.7 only, so its new code can break the 1.6 build (net48, 1.6 game API) without a conflict. Run `rebuild --abort`, and fix it in a commit on a branch, made in a worktree of its own. If the fix touches code that only upstream's new version has, it needs a new branch that starts from `phil/develop`, listed in `branches.txt`. `v1_6` and `v1_7` are the preprocessor symbols, and `DevTools.csproj` lists the files left out on 1.6. Then rebuild again.
 - **Duplicate assembly attributes (CS0579):** a project compiles generated files from another `obj` subfolder. Each `.csproj` needs `obj\**` in `DefaultItemExcludes`, including any project upstream adds.
 
 Compare the result with the old `develop` using the command the script prints, and account for every difference by an upstream change or a retired commit.

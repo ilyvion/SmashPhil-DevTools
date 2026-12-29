@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maintains develop as phil/develop with every local fork/* branch merged onto it.
+"""Maintains develop as phil/develop with the fork/* branches merged onto it, in the order of branches.txt.
 
 Usage:
   fork_branches.py status
@@ -10,12 +10,13 @@ Usage:
       Commits the working tree's changes in the given paths to the branch and merges it into develop.
       The working tree's files aren't touched, and what is staged in other paths stays staged.
       --new creates the branch, from <start> or else from the upstream commit that develop is based on.
+      It must be in branches.txt already.
 
   fork_branches.py rebuild [--retire fork/<name>]... [--discard-direct] [--force]
       Merges the branches onto phil/develop in a separate worktree, builds everything there, tags the
       result rebuild/<date> and moves develop to it. Does nothing if upstream has nothing new, unless
       --retire or --force is given.
-      --retire leaves a branch out and renames it to retired/<name>.
+      --retire leaves a branch out and renames it to retired/<name>. It must be gone from branches.txt.
       --discard-direct drops commits on develop that are on no branch.
   fork_branches.py rebuild --continue | --abort
       After a conflict is resolved and staged in the worktree, or after a failed build.
@@ -35,6 +36,8 @@ from pathlib import Path
 
 UPSTREAM = "phil/develop"
 PREFIX = "fork/"
+# The branches in the order they are merged, one per line; "#" starts a comment.
+ORDER = ".claude/skills/fork-branches/branches.txt"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "devtools-fork"
 # Test_DevTools.csproj refers to its sibling projects through a folder named DevTools.
 WORKTREE = CACHE / "DevTools"
@@ -70,6 +73,26 @@ def refs(pattern):
 
 def branches():
     return [ref.removeprefix("refs/heads/") for ref in refs(f"refs/heads/{PREFIX}")]
+
+
+def listed():
+    lines = (ROOT / ORDER).read_text(encoding="utf-8").splitlines()
+    return [name for line in lines if (name := line.partition("#")[0].strip())]
+
+
+def order_problems(retire=()):
+    """Differences between branches.txt and the branches there are, apart from the ones being retired."""
+    order = listed()
+    names = [name for name in branches() if name not in retire]
+    problems = [f"{name} is listed twice" for name in sorted(set(order)) if order.count(name) > 1]
+    problems += [f"{name} is being retired, but still listed" for name in order if name in retire]
+    problems += [f"{name} is listed, but there is no such branch" for name in order
+                 if name not in names and name not in retire]
+    problems += [f"{name} isn't listed" for name in names if name not in order]
+    present = [name for name in order if name in names]
+    problems += [f"{later} is listed after {earlier}, which starts from it"
+                 for i, earlier in enumerate(present) for later in present[i + 1:] if is_ancestor(later, earlier)]
+    return problems
 
 
 def main_worktree():
@@ -124,7 +147,8 @@ def fetch():
 def status(_):
     fetch()
     print(f"Upstream's commits that develop lacks:\n{indent(git('log', '--format=%h %s', f'develop..{UPSTREAM}'))}")
-    names = branches()
+    names = [name for name in listed() if name in branches()]
+    names += [name for name in branches() if name not in names]
     for name in names:
         contained = [other for other in names if other != name and is_ancestor(other, name)
                      and git("rev-parse", other) != git("rev-parse", name)]
@@ -134,6 +158,7 @@ def status(_):
         based = f" (starts from {', '.join(contained)})" if contained else ""
         merged = "" if is_ancestor(name, "develop") else " NOT MERGED INTO develop"
         print(f"{name}{based}{merged}:\n{indent(chr(10).join(lines))}")
+    print(f"Problems with {ORDER}:\n{indent(chr(10).join(order_problems()))}")
     print(f"Commits on develop that are on no branch:\n{indent(chr(10).join(direct_commits()))}")
     print(f"On origin, but not here:\n{indent(chr(10).join(origin_problems()))}")
     if STATE.exists():
@@ -168,6 +193,8 @@ def commit(args):
     else:
         if exists:
             raise Stop(f"{name} already exists")
+        if name not in listed():
+            raise Stop(f"Add {name} to {ORDER} first, at the place where it should be merged")
         tip = git("rev-parse", "--verify", f"{args.new}^{{commit}}") if args.new else \
             git("merge-base", "develop", UPSTREAM)
     if not is_ancestor(tip, "develop"):
@@ -253,6 +280,9 @@ def start(args):
         for other in names:
             if other not in args.retire and is_ancestor(name, other):
                 raise Stop(f"{other} contains {name}, so {name} can't be retired alone")
+    problems = order_problems(args.retire)
+    if problems:
+        raise Stop(f"Correct {ORDER} and commit it to its branch:\n{indent(chr(10).join(problems))}")
     problems = origin_problems()
     if problems:
         raise Stop(f"origin has work that isn't here:\n{indent(chr(10).join(problems))}")
@@ -263,9 +293,9 @@ def start(args):
     if is_ancestor(UPSTREAM, "develop") and not args.retire and not args.force:
         print("Upstream has nothing new")
         return None
-    kept = [name for name in names if name not in args.retire]
+    kept = listed()
     if not kept:
-        raise Stop(f"There are no {PREFIX}* branches to merge")
+        raise Stop(f"{ORDER} lists no branches to merge")
     state = {
         "develop": git("rev-parse", "develop"),
         "branches": [[name, git("rev-parse", name)] for name in kept],

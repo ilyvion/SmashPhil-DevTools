@@ -6,11 +6,14 @@ Fork of SmashPhil/DevTools (remote `phil`/`upstream`, branch `develop`); `origin
 
 `develop` is `phil/develop`'s HEAD with the fork's `fork/*` branches merged onto it, and nothing else. It is rebuilt from them whenever upstream updates, so a commit made directly on it is lost.
 
-Keep `develop` checked out here, since the mods build from this directory's working tree. Edit and test on it, and then commit with the script, which puts the change on its branch and merges that into `develop`:
+Keep `develop` checked out here, since the mods build from this directory's working tree. Edit and test on it. Then, for a new feature as well as for an improvement or fix of an existing one:
 
-```bash
-.claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
-```
+1. Choose the branch the change belongs to. `.claude/skills/fork-branches/branches.txt` lists the branches with their themes, in the order they are merged onto `develop`. If the change belongs to none of them, it gets a new branch, added to that list.
+2. Commit with the script, which puts the change on its branch and then merges that branch onto `develop`:
+
+   ```bash
+   .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
+   ```
 
 The `fork-branches` skill (`.claude/skills/fork-branches/SKILL.md`) describes how to choose or create a branch, how to rebuild `develop` when upstream updates, and how to retire a branch that upstream has merged.
 

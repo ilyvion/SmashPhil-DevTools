@@ -4,6 +4,6 @@
 fork/rimworld-1.6    # building for RimWorld 1.6 as well as 1.7, and the build in general
 fork/fixture-names   # registering fixtures and telling them apart
 fork/test-runs       # how a test run behaves and reports: startup, window, audio, retries, durations, logged errors
-fork/skipped-tests   # reporting tests skipped because their fixture failed; starts from fork/rimworld-1.6
+fork/skipped-tests   # reporting fixtures that fail outside their tests, and the tests skipped for it; starts from fork/rimworld-1.6
 fork/test-plans      # test plans and their child processes
 fork/tooling         # CLAUDE.md and .claude/; always last

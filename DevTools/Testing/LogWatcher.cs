@@ -69,14 +69,25 @@ internal class LogWatcher : IDisposable
   {
     try
     {
-      VerifyLogs(LogType.Warning);
-      VerifyLogs(LogType.Error);
-      LogCounts.Clear();
+      Verify();
     }
     finally
     {
       Application.logMessageReceivedThreaded -= LogReceived;
     }
+  }
+
+  /// <summary>
+  /// Fails the current test or fixture if a log captured so far isn't allowed, then forgets those logs.
+  /// </summary>
+  public void Verify()
+  {
+    VerifyLogs(LogType.Warning);
+    VerifyLogs(LogType.Error);
+    // RimWorld 1.6 gives exceptions logged by Unity a type of their own.
+    VerifyLogs(LogType.Exception);
+    VerifyLogs(LogType.Assert);
+    LogCounts.Clear();
   }
 
   private void VerifyLogs(LogType logType)

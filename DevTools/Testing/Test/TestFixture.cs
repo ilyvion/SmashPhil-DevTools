@@ -74,9 +74,10 @@ internal class TestFixture : ITestFixture
     bool success = true;
     foreach (ITestFunction function in functions)
     {
-      function.Status = Status.Pending;
+      // Failures go to the current test or fixture, which can already have failed before.
+      int failuresBefore = Test.FailureCount;
       function.Execute(instance);
-      success &= function.Status is Status.Pending;
+      success &= Test.FailureCount == failuresBefore;
     }
     return success;
   }

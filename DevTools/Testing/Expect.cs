@@ -189,6 +189,10 @@ public static class Expect
 
     ITestGroup current = Test.Current;
     current.Status = status;
+    if (status is Status.Failed)
+    {
+      Test.FailureCount++;
+    }
     if (status is Status.Failed or Status.Canceled or Status.Skipped)
     {
       current.TestContext ??= context;

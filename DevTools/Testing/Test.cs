@@ -22,6 +22,11 @@ public static class Test
 
   public static ITestGroup Current => ActiveSession?.CurrentGroup;
 
+  /// <summary>
+  /// Number of failures signaled so far, including more than one for the same test.
+  /// </summary>
+  internal static int FailureCount { get; set; }
+
   private static TestCache CurrentCache => cache.TryGetValue(ActiveSession.TestManager);
 
   private static Session ActiveSession { get; set; }

@@ -255,6 +255,11 @@ public sealed class TestRunner
             continue;
           }
 
+          // What the scene change and the set-up logged belongs to the fixture, not to its first test.
+          fxWatcher.Verify();
+          // A failed test replaces the failure details of its fixture, so the fixture's own are put back after the tests.
+          Test.ResultSnapshot fixtureFailure = Test.Current.Status is Status.Failed ? new(Test.Current) : null;
+
           foreach (ITestFunction function in functions)
           {
             if (ShouldStop(function))
@@ -309,6 +314,8 @@ public sealed class TestRunner
             if (ShouldStop(function))
               break;
           }
+          fixtureFailure?.Restore();
+
           if (!fixture.OneTimeTearDown(instance))
           {
             Test.Fail($"Failed to tear down {fixture.Name}!");

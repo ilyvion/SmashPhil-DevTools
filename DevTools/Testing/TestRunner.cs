@@ -221,8 +221,7 @@ public sealed class TestRunner
         {
           Test.Fail($"Unable to transition scene to {fixture.TestType}");
           SkipAll(fixture, functions);
-          Test.LogResults(fixture, functions);
-          continue;
+          goto FixtureFinished;
         }
 
         try
@@ -241,14 +240,14 @@ public sealed class TestRunner
           {
             Test.Fail($"Failed pre-test actions for {fixture.Name}!");
             SkipAll(fixture, functions);
-            continue;
+            goto FixtureFinished;
           }
 
           if (!fixture.OneTimeSetUp(instance))
           {
             Test.Fail($"Failed to set up {fixture.Name}!");
             SkipAll(fixture, functions);
-            continue;
+            goto FixtureFinished;
           }
 
           foreach (ITestFunction function in functions)
@@ -305,7 +304,6 @@ public sealed class TestRunner
           if (!fixture.OneTimeTearDown(instance))
           {
             Test.Fail($"Failed to tear down {fixture.Name}!");
-            continue;
           }
         }
         finally
@@ -323,6 +321,16 @@ public sealed class TestRunner
           }
         }
       }
+
+      // The fixture's failure is only complete here, outside its scope, once its last logs are verified.
+      FixtureFinished:
+#if v1_7
+      if (fixture.Status is Status.Failed && !functions.Any(function => function.Status is Status.Failed))
+      {
+        // No test result tells the test adapter that the run failed.
+        tcp?.SendResult(fixture);
+      }
+#endif
       Test.LogResults(fixture, functions);
       DevLog.Flush();
 
@@ -344,8 +352,7 @@ public sealed class TestRunner
     void SkipAll(ITestFixture fixture, List<ITestFunction> functions)
     {
 #if v1_7
-      ITestGroup fixtureGroup = Test.GetEntry(fixture);
-      string reason = $"{fixtureGroup.FailLabel}{Environment.NewLine}{fixtureGroup.FailMessage}".Trim();
+      string reason = TcpBridge.FailureText(Test.GetEntry(fixture));
 #endif
       foreach (ITestFunction function in functions)
       {

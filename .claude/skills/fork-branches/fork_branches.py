@@ -10,7 +10,11 @@ Usage:
       Commits the working tree's changes in the given paths to the branch and merges it into develop.
       The working tree's files aren't touched, and what is staged in other paths stays staged.
       --new creates the branch, from <start> or else from the upstream commit that develop is based on.
-      It must be in branches.txt already.
+      It must be in branches.txt already, with "from <start>" if <start> is a branch. Ends with a sync.
+
+  fork_branches.py sync
+      Merges each branch that others start from ("from" in branches.txt) into those that lack its latest
+      commits, and merges them into develop. The content of develop stays the same.
 
   fork_branches.py rebuild [--retire fork/<name>]... [--discard-direct] [--force]
       Merges the branches onto phil/develop in a separate worktree, builds everything there, tags the
@@ -36,7 +40,8 @@ from pathlib import Path
 
 UPSTREAM = "phil/develop"
 PREFIX = "fork/"
-# The branches in the order they are merged, one per line; "#" starts a comment.
+# The branches in the order they are merged, one per line, as "<branch>" or "<branch> from <the branch it
+# starts from>"; "#" starts a comment.
 ORDER = ".claude/skills/fork-branches/branches.txt"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "devtools-fork"
 # Test_DevTools.csproj refers to its sibling projects through a folder named DevTools.
@@ -75,9 +80,36 @@ def branches():
     return [ref.removeprefix("refs/heads/") for ref in refs(f"refs/heads/{PREFIX}")]
 
 
+def entries():
+    """The branches in branches.txt, each with the branch it starts from, or None."""
+    result = []
+    for line in (ROOT / ORDER).read_text(encoding="utf-8").splitlines():
+        words = line.partition("#")[0].split()
+        if len(words) == 3 and words[1] == "from":
+            result.append((words[0], words[2]))
+        elif len(words) == 1:
+            result.append((words[0], None))
+        elif words:
+            raise Stop(f"{ORDER} has a line that is neither '<branch>' nor '<branch> from <branch>':\n  {line}")
+    return result
+
+
 def listed():
-    lines = (ROOT / ORDER).read_text(encoding="utf-8").splitlines()
-    return [name for line in lines if (name := line.partition("#")[0].strip())]
+    return [name for name, _ in entries()]
+
+
+def behind():
+    """Which branches lack commits of the branch they start from."""
+    names = branches()
+    return [f"{name} lacks commits of {base}, which it starts from; run fork_branches.py sync"
+            for name, base in entries()
+            if base and name in names and base in names and not is_ancestor(base, name)]
+
+
+def shares_commits(name, other, base):
+    """Whether both branches have commits that are neither upstream's nor from the branch that name starts from."""
+    common = run_git("merge-base", name, other).stdout.strip()
+    return bool(common and git("rev-list", "--max-count=1", common, "--not", UPSTREAM, *([base] if base else [])))
 
 
 def order_problems(retire=()):
@@ -92,6 +124,15 @@ def order_problems(retire=()):
     present = [name for name in order if name in names]
     problems += [f"{later} is listed after {earlier}, which starts from it"
                  for i, earlier in enumerate(present) for later in present[i + 1:] if is_ancestor(later, earlier)]
+    for name, base in entries():
+        if name not in present:
+            continue
+        before = present[:present.index(name)]
+        if base and base not in before:
+            problems.append(f"{name} starts from {base}, which isn't a branch listed before it")
+            continue
+        problems += [f"{name} has commits of {other}, but its line doesn't say 'from {other}'"
+                     for other in before if other != base and shares_commits(name, other, base)]
     return problems
 
 
@@ -159,6 +200,7 @@ def status(_):
         merged = "" if is_ancestor(name, "develop") else " NOT MERGED INTO develop"
         print(f"{name}{based}{merged}:\n{indent(chr(10).join(lines))}")
     print(f"Problems with {ORDER}:\n{indent(chr(10).join(order_problems()))}")
+    print(f"Branches that are behind the one they start from:\n{indent(chr(10).join(behind()))}")
     print(f"Commits on develop that are on no branch:\n{indent(chr(10).join(direct_commits()))}")
     print(f"On origin, but not here:\n{indent(chr(10).join(origin_problems()))}")
     if STATE.exists():
@@ -178,10 +220,63 @@ def commit_tree(tree, parents, message, sign=True):
     return git(*args, *(["-S"] if signed else []), "-F", "-", stdin=message)
 
 
-def commit(args):
-    require_develop()
+def require_no_rebuild():
     if STATE.exists():
         raise Stop("A rebuild is in progress; finish or abort it first")
+
+
+def require_not_checked_out(name):
+    if f"branch refs/heads/{name}" in git("worktree", "list", "--porcelain").splitlines():
+        raise Stop(f"{name} is checked out in another worktree")
+
+
+def sync(_):
+    require_develop()
+    require_no_rebuild()
+    if not sync_branches():
+        print("Every branch has the commits of the one it starts from")
+    return 0
+
+
+def sync_branches():
+    """Merges each branch into those that start from it, and those into develop. Returns whether it did anything."""
+    names = branches()
+    changed = False
+    for name, base in entries():
+        if not base or name not in names or base not in names:
+            continue
+        old = tip = git("rev-parse", name)
+        if not is_ancestor(base, name):
+            require_not_checked_out(name)
+            merged = run_git("merge-tree", "--write-tree", "--name-only", name, base)
+            if merged.returncode != 0:
+                raise Stop(f"{name} starts from {base}, but {base}'s latest commits conflict with it, so it still "
+                           f"lacks them:\n{indent(merged.stdout + merged.stderr)}\n"
+                           "Merge them in a worktree, resolve the conflicts the way develop has it, and commit:\n"
+                           f"  git worktree add <folder> {name}\n"
+                           f"  git -C <folder> merge {base}\n"
+                           "Then remove the worktree and run fork_branches.py sync")
+            tip = commit_tree(merged.stdout.splitlines()[0], [old, base], f"Merge branch '{base}' into {name}")
+        if is_ancestor(tip, "develop"):
+            continue
+        develop = git("rev-parse", "develop")
+        tree = git("rev-parse", f"{develop}^{{tree}}")
+        merged = run_git("merge-tree", "--write-tree", develop, tip)
+        if merged.returncode != 0 or merged.stdout.splitlines()[0] != tree:
+            raise Stop(f"{name} with {base}'s latest commits doesn't merge into develop without changing develop's "
+                       f"files, so {name} and develop were left as they are. Merge {base} into {name} in a "
+                       f"worktree if it isn't yet, then run git merge --no-ff {name} on develop and check the result")
+        merge = commit_tree(tree, [develop, tip], f"Merge branch '{name}' into develop")
+        git("update-ref", "--stdin", stdin=f"update refs/heads/{name} {tip} {old}\n"
+                                           f"update refs/heads/develop {merge} {develop}\n")
+        print(f"{name} has the latest commits of {base}, and is merged into develop ({merge[:9]})")
+        changed = True
+    return changed
+
+
+def commit(args):
+    require_develop()
+    require_no_rebuild()
     name = args.branch
     if not name.startswith(PREFIX):
         raise Stop(f"The branch's name must start with {PREFIX}")
@@ -195,14 +290,15 @@ def commit(args):
             raise Stop(f"{name} already exists")
         if name not in listed():
             raise Stop(f"Add {name} to {ORDER} first, at the place where it should be merged")
+        if dict(entries())[name] != (args.new if args.new in branches() else None):
+            raise Stop(f"{ORDER} and --new differ about the branch that {name} starts from")
         tip = git("rev-parse", "--verify", f"{args.new}^{{commit}}") if args.new else \
             git("merge-base", "develop", UPSTREAM)
     if not is_ancestor(tip, "develop"):
         raise Stop(f"develop doesn't contain {name}'s start or latest commit; merge that first")
-    if f"branch refs/heads/{name}" in git("worktree", "list", "--porcelain").splitlines():
-        raise Stop(f"{name} is checked out in another worktree")
+    require_not_checked_out(name)
 
-    message = Path(args.file).read_text(encoding="utf-8") if args.file else args.message
+    message =Path(args.file).read_text(encoding="utf-8") if args.file else args.message
     message = git("stripspace", stdin=message)
     if not message:
         raise Stop("The commit message is empty")
@@ -238,6 +334,7 @@ def commit(args):
     git("reset", "-q", "--", *paths)
     print(git("show", "--stat", "--format=%h %s", on_branch))
     print(f"{name} is merged into develop ({merge[:9]})\ngit status -s:\n{indent(git('status', '--short'))}")
+    sync_branches()
     return 0
 
 
@@ -283,6 +380,8 @@ def start(args):
     problems = order_problems(args.retire)
     if problems:
         raise Stop(f"Correct {ORDER} and commit it to its branch:\n{indent(chr(10).join(problems))}")
+    if behind():
+        raise Stop("\n".join(behind()))
     problems = origin_problems()
     if problems:
         raise Stop(f"origin has work that isn't here:\n{indent(chr(10).join(problems))}")
@@ -404,6 +503,8 @@ def parse(argv):
     text.add_argument("-F", dest="file")
     command.add_argument("paths", nargs="+")
     command.set_defaults(run=commit)
+
+    commands.add_parser("sync").set_defaults(run=sync)
 
     command = commands.add_parser("rebuild")
     command.add_argument("--retire", action="append", default=[])

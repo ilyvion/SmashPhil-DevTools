@@ -227,7 +227,15 @@ public sealed class TestDiscoverer : ITestDiscoverer
     try
     {
       if (attribute.ConstructorArguments is { Count: > 0 } arguments)
-        return ((CustomAttributeArgument[])arguments[0].Value)?.Select(FormatArgument).ToArray();
+      {
+        if (arguments[0].Value is CustomAttributeArgument[] values)
+          return values.Select(FormatArgument).ToArray();
+
+        logger.SendMessage(TestMessageLevel.Warning,
+          $"Tests of {ReflectionName(method.DeclaringType)}.{method.Name} are not listed, because the argument array " +
+          $"of {attribute.AttributeType.Name} is null.");
+        return null;
+      }
     }
     catch (Exception ex) when (ex is AssemblyResolutionException or ResolutionException)
     {

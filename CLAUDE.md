@@ -9,7 +9,7 @@ Fork of SmashPhil/DevTools (remote `phil`/`upstream`, branch `develop`); `origin
 Keep `develop` checked out here, since the mods build from this directory's working tree. Edit and test on it. Then, for a new feature as well as for an improvement or fix of an existing one:
 
 1. Choose the branch the change belongs to. `.claude/skills/fork-branches/branches.txt` lists the branches with their themes, in the order they are merged onto `develop`. If the change belongs to none of them, it gets a new branch, added to that list.
-2. Commit with the script, which puts the change on its branch, and merges that branch onto `develop` and into the branches that start from it:
+2. Commit with the script, which puts the change on its branch and merges that branch onto `develop`:
 
    ```bash
    .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...

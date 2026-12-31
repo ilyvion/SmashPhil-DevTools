@@ -51,7 +51,7 @@ Results go to `<mod project>/.savedatafolder/<version>/Test.log`, next to `Playe
 
 ## Testing the test adapter
 
-After a change to `DevTools.TestAdapter/`, run `dotnet test DevTools.TestAdapter.Tests`. It takes a few seconds and doesn't need the game: the test executable takes the game's place (`StandInGame.cs`). The tests cover `TestSession`, not discovery.
+After a change to `DevTools.TestAdapter/`, run `dotnet test DevTools.TestAdapter.Tests`. It takes a few seconds and doesn't need the game: the test executable takes the game's place (`StandInGame.cs`). The tests cover `TestSession` and discovery from the test assembly, not discovery with a manifest or by launching the game.
 
 ## Testing DevTools itself with RealisticOrbitalTrade
 

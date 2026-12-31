@@ -57,6 +57,7 @@ namespace DevTools.TestAdapter.Tests
       "(System.String[],DevTools.TestAdapter.Tests.TestDiscovererTests+Order[])")]
     [InlineData(nameof(SampleFixture.TypeCase), "(DevTools.TestAdapter.Tests.TestDiscovererTests+Order)")]
     [InlineData(nameof(SampleFixture.NoParameterValues), "")]
+    [InlineData(nameof(SampleFixture.NullForParameters))]
     [InlineData(nameof(SampleFixture.SeveralParameters), "")]
     [InlineData(nameof(SampleFixture.ParameterWithoutAttribute), "")]
     public void TestsHaveTheNamesThatTheGameGivesThem(string method, params string[] arguments)
@@ -74,6 +75,7 @@ namespace DevTools.TestAdapter.Tests
     [InlineData(typeof(FixtureWithSeveralParameters), "")]
     [InlineData(typeof(FixtureWithoutParameterAttribute), "")]
     [InlineData(typeof(FixtureWithSource))]
+    [InlineData(typeof(FixtureWithNullForItsParameters))]
     [InlineData(typeof(FixtureWithTwoConstructors))]
     public void FixturesHaveTheNamesThatTheGameGivesThem(Type fixture, params string[] arguments)
     {
@@ -126,6 +128,20 @@ namespace DevTools.TestAdapter.Tests
       Discover(typeof(SampleFixture).Assembly.Location, logger);
 
       Assert.Single(logger.Warnings, warning => warning.Contains($"{fixture.FullName}.{method} "));
+    }
+
+    [Theory]
+    [InlineData(typeof(FixtureWithNullForItsParameters), ".ctor", nameof(ParametersAttribute))]
+    [InlineData(typeof(SampleFixture), nameof(SampleFixture.CaseWithNullForItsArguments), nameof(TestCaseAttribute))]
+    [InlineData(typeof(SampleFixture), nameof(SampleFixture.NullForParameters), nameof(ParametersAttribute))]
+    public void TestsWithNullForTheirArgumentsAreReportedAsSuch(Type fixture, string method, string attribute)
+    {
+      Logger logger = new();
+
+      Discover(typeof(SampleFixture).Assembly.Location, logger);
+
+      string warning = Assert.Single(logger.Warnings, warning => warning.Contains($"{fixture.FullName}.{method} "));
+      Assert.EndsWith($"because the argument array of {attribute} is null.", warning);
     }
 
     // An enum's names and size, and the names of a generic type's parameters, are in its assembly, which can be the
@@ -305,6 +321,11 @@ namespace DevTools.TestAdapter.Tests
       }
 
       [Test]
+      public void NullForParameters([Parameters(null)] string text)
+      {
+      }
+
+      [Test]
       public void SeveralParameters([Parameters(1)] int first, [Parameters(2)] int second)
       {
       }
@@ -469,6 +490,15 @@ namespace DevTools.TestAdapter.Tests
 
     [TestFixture]
     private sealed class FixtureWithSource([ParametersSource("Numbers")] int number)
+    {
+      [Test]
+      public void Plain()
+      {
+      }
+    }
+
+    [TestFixture]
+    private sealed class FixtureWithNullForItsParameters([Parameters(null)] string text)
     {
       [Test]
       public void Plain()

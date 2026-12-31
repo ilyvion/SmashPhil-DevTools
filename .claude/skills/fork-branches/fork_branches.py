@@ -391,6 +391,7 @@ def build():
             ("DevTools for 1.6", "DevTools", ["-p:RimWorldVersion=1.6", f"-p:OutDir={out}/1.6/"]),
             ("DevTools for 1.7", "DevTools", ["-p:RimWorldVersion=1.7", f"-p:OutDir={out}/1.7/"]),
             ("the test adapter", "DevTools.TestAdapter", [f"-p:OutDir={out}/adapter/"]),
+            ("the test adapter's tests", "DevTools.TestAdapter.Tests", [f"-p:OutDir={out}/adapter-tests/"]),
             ("Test_DevTools", "Test_DevTools", [f"-p:OutDir={out}/1.7/"])):
         result = subprocess.run(["dotnet", "build", f"{project}/{project}.csproj", *options],
                                 cwd=WORKTREE, capture_output=True, encoding="utf-8")

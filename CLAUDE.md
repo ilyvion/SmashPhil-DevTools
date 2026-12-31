@@ -49,6 +49,10 @@ DevTools is not installed as a mod of its own. Each mod with tests references `D
 
 Results go to `<mod project>/.savedatafolder/<version>/Test.log`, next to `Player.log`.
 
+## Testing the test adapter
+
+After a change to `DevTools.TestAdapter/`, run `dotnet test DevTools.TestAdapter.Tests`. It takes a few seconds and doesn't need the game: the test executable takes the game's place (`StandInGame.cs`). The tests cover `TestSession`, not discovery.
+
 ## Testing DevTools itself with RealisticOrbitalTrade
 
 `/home/alex/Documents/Projects/RimWorld/RealisticOrbitalTrade` (RimWorld 1.6 and 1.7) is the best mod for checking DevTools changes. Run the scripts from its root:

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>DevTools.TestAdapter.Tests</RootNamespace>
+    <AssemblyName>DevTools.TestAdapter.Tests</AssemblyName>
+    <!-- The executable is the stand-in for the game, see StandInGame.cs -->
+    <OutputType>Exe</OutputType>
+    <GenerateProgramFile>false</GenerateProgramFile>
+    <GenerateDependencyFile>true</GenerateDependencyFile>
+    <UseRimWorldRefs>false</UseRimWorldRefs>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**</DefaultItemExcludes>
+    <!-- These tests run without the game and its run settings -->
+    <RunSettingsFilePath></RunSettingsFilePath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Compiled in, because dotnet test would load DevTools.TestAdapter.dll as the adapter for these tests -->
+    <Compile Include="..\DevTools.TestAdapter\*.cs" LinkBase="Adapter" />
+    <Compile Include="..\DevTools.TestAdapter\Generated\*.cs" LinkBase="Adapter\Generated" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.10.1" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>

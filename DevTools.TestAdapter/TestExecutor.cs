@@ -27,10 +27,7 @@ internal sealed class TestExecutor : ITestExecutor2
       return;
 
     if (runContext == null)
-    {
-      Console.Error.WriteLine("Cannot launch tests without RunContext.");
-      return;
-    }
+      throw new InvalidOperationException("Cannot launch tests without RunContext.");
 
     try
     {
@@ -53,15 +50,16 @@ internal sealed class TestExecutor : ITestExecutor2
       return;
 
     if (runContext == null)
-    {
-      Console.Error.WriteLine("Cannot launch tests without RunContext.");
-      return;
-    }
+      throw new InvalidOperationException("Cannot launch tests without RunContext.");
 
     try
     {
       RunSettings settings = new(runContext.RunSettings);
       session = new TestSession(settings, runContext);
+      foreach (string source in sources)
+      {
+        session.AddSource(source);
+      }
       string filter = string.Join(" || ", sources.Select(source =>
         $"Module == {Path.GetFileNameWithoutExtension(source)}"));
 

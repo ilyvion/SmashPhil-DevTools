@@ -23,12 +23,14 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
 {
   private const int TimeoutSeconds = 120;
 
+  private static readonly FieldInfo Logger = AccessTools.Field(typeof(DevLog), "logger");
+
   private static readonly FieldInfo[] RunState =
   [
     AccessTools.Field(typeof(Test), "<ActiveSession>k__BackingField"),
     AccessTools.Field(typeof(TestRunner), "<Current>k__BackingField"),
     AccessTools.Field(typeof(TestRunner), nameof(TestRunner.OnTestRunnerStateChange)),
-    AccessTools.Field(typeof(DevLog), "logger")
+    Logger
   ];
 
   WorldGenerationSettings IWorldGeneration.WorldGenerationSettings { get; } = new();
@@ -40,7 +42,8 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     Expect.IsTrue(Verse.Current.ProgramState == ProgramState.Playing, "A game is loaded");
     RecordsGame.HasRun = false;
 
-    yield return RunInner(firstFixture == TestType.Playing ? typeof(RecordsGameOnNewMap) : typeof(RecordsGame));
+    yield return RunInner(firstFixture == TestType.Playing ? typeof(RecordsGameOnNewMap) : typeof(RecordsGame),
+      firstFixture);
 
     Expect.IsTrue(RecordsGame.HasRun, "The fixture of the second run has run");
     Expect.IsFalse(ReferenceEquals(loadedGame, RecordsGame.Game), "It ran in the game that was loaded");
@@ -49,9 +52,46 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     RecordsGame.Game = null;
   }
 
-  private IEnumerator RunInner(Type type)
+  [TestFixture(TestType.Playing)]
+  [TestDescription("A run that can't leave the loaded game doesn't run any tests in it.")]
+  internal class Test_MainMenuFails : IWorldGeneration
   {
-    TestFixture fixture = new(Test.Current.TestCase.Module, type, firstFixture) { Args = [] };
+    private const string Reason = "Going to the main menu fails on purpose";
+
+    private static int attempts;
+
+    WorldGenerationSettings IWorldGeneration.WorldGenerationSettings { get; } = new();
+
+    [Test, ErrorsAllowed("^Exception thrown loading main menu", "^Exception thrown while running tests", Reason)]
+    private IEnumerator NoFixtureRunsInTheLoadedGame()
+    {
+      Game loadedGame = Verse.Current.Game;
+      Expect.IsTrue(Verse.Current.ProgramState == ProgramState.Playing, "A game is loaded");
+      RecordsGame.HasRun = false;
+      attempts = 0;
+
+      using (new ScopedMethodHook(AccessTools.Method(typeof(GenScene), nameof(GenScene.GoToMainMenu)),
+        prefix: new HarmonyMethod(typeof(Test_MainMenuFails), nameof(Throw))))
+      {
+        yield return RunInner(typeof(RecordsGame), TestType.MainMenu);
+      }
+
+      Expect.IsTrue(attempts > 0, "The second run has tried to go to the main menu");
+      Expect.IsTrue(ReferenceEquals(loadedGame, Verse.Current.Game), "The game is still loaded");
+      Expect.IsFalse(RecordsGame.HasRun, "The fixture of the second run has run");
+      RecordsGame.Game = null;
+    }
+
+    private static void Throw()
+    {
+      attempts++;
+      throw new InvalidOperationException(Reason);
+    }
+  }
+
+  private static IEnumerator RunInner(Type type, TestType testType)
+  {
+    TestFixture fixture = new(Test.Current.TestCase.Module, type, testType) { Args = [] };
     fixture.AddFromType(type);
     // The log of the second run would otherwise replace that of the first.
     string logFolder = Path.Combine(Path.GetTempPath(), $"DevTools_{Guid.NewGuid():N}");
@@ -67,7 +107,8 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
       Test.Discover(manager);
       new TestRunner(manager).Run();
       Stopwatch waiting = Stopwatch.StartNew();
-      while (TestRunner.Active)
+      // The second run closes its log last, which has to happen before the first run gets its own back.
+      while (TestRunner.Active || Logger.GetValue(null) != null)
       {
         if (waiting.Elapsed.TotalSeconds > TimeoutSeconds)
           throw new TimeoutException("The second run didn't finish.");

@@ -146,6 +146,8 @@ public sealed class TestRunner
 
     // A run started from the Test Explorer can start inside a game, which no fixture may use.
     yield return LoadMainMenu();
+    if (Verse.Current.ProgramState != ProgramState.Entry)
+      throw new InvalidOperationException("Unable to leave the loaded game for the main menu. Player.log has the reason.");
 
     uint seed = config.Seed ?? (uint)Rand.Int;
     using RandBlockPersistent randBlock = new(seed);

@@ -95,6 +95,10 @@ public static class TestExtensions
            ModLister.AnyModActiveNoSuffix(loadIfModsInactive.PackageIds);
   }
 
+  /// <returns>
+  /// The arguments of each test or fixture to register for a method or constructor. Empty to register one without
+  /// arguments, or null to register none.
+  /// </returns>
   public static List<object[]> ExtractParameters(MethodBase method)
   {
     ParameterInfo[] parameters = method.GetParameters();
@@ -119,10 +123,17 @@ public static class TestExtensions
     List<object[]> args = [];
     if (pinfo.GetCustomAttribute<ParametersSourceAttribute>() is { } sourceAttr)
     {
-      AddArgsFromParamSource(sourceAttr.Type ?? type, sourceAttr.Name);
+      if (!TryAddArgs(() => AddArgsFromParamSource(sourceAttr.Type ?? type, sourceAttr.Name)))
+        return null;
     }
     else if (pinfo.GetCustomAttribute<ParametersAttribute>() is { } paramsAttr)
     {
+      if (paramsAttr.Arguments == null)
+      {
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The argument array of its Parameters attribute " +
+          "is null.");
+        return null;
+      }
       foreach (object obj in paramsAttr.Arguments)
       {
         args.Add([obj]);
@@ -130,7 +141,8 @@ public static class TestExtensions
     }
     else if (pinfo.GetCustomAttribute<DefsSourceAttribute>() is { } defParamAttr)
     {
-      AddArgsFromDefParameter(defParamAttr);
+      if (!TryAddArgs(() => AddArgsFromDefParameter(defParamAttr)))
+        return null;
     }
     else
     {
@@ -138,8 +150,36 @@ public static class TestExtensions
     }
     return args;
 
+    // An exception that leaves this method would keep the fixture's remaining methods from being registered.
+    bool TryAddArgs(Action addArgs)
+    {
+      try
+      {
+        addArgs();
+        return true;
+      }
+      catch (Exception ex)
+      {
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The source of its parameter threw an " +
+          $"exception.\n{ex}");
+        return false;
+      }
+    }
+
     void AddArgsFromDefParameter(DefsSourceAttribute attribute)
     {
+      MethodInfo filter = null;
+      if (attribute.HasFilter)
+      {
+        filter = attribute.FindFilter();
+        if (filter == null)
+        {
+          Log.Error($"Unable to register {type.Name}.{method.Name}. The filter that its DefsSource attribute names, " +
+            $"{attribute.FilterType}::{attribute.FilterName}, was not found.");
+          args = null;
+          return;
+        }
+      }
       HashSet<string> allowedPackageIds = !attribute.OnlyFromMods.NullOrEmpty() ?
           attribute.OnlyFromMods.ToHashSet() :
           null;
@@ -151,7 +191,7 @@ public static class TestExtensions
           continue;
         // Invoked via reflection, the return value could be null or mistyped. Better to let the exception throw than
         // fail this check silently.
-        if (attribute.Filter != null && !(bool)attribute.Filter.Invoke(null, [def])!)
+        if (filter != null && !(bool)filter.Invoke(null, [def])!)
           continue;
 
         if (allowedPackageIds == null ||
@@ -166,7 +206,8 @@ public static class TestExtensions
     {
       if (sourceName.NullOrEmpty())
       {
-        Log.Error("Unable to fetch parameters, empty function name.");
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The name in its ParametersSource attribute is empty.");
+        args = null;
         return;
       }
       // Try field first, then fall back to iterator function
@@ -183,7 +224,9 @@ public static class TestExtensions
       MethodInfo sourceMethod = AccessTools.Method(sourceType, sourceName);
       if (sourceMethod == null)
       {
-        Log.Error($"Unable to fetch parameters. Member \"{sourceType}::{sourceName} not found.");
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The member that its ParametersSource attribute " +
+          $"names, {sourceType}::{sourceName}, was not found.");
+        args = null;
         return;
       }
       IEnumerable objects = (IEnumerable)sourceMethod.Invoke(null, []);
@@ -198,6 +241,9 @@ public static class TestExtensions
     where T : ITestFixture
   {
     List<object[]> args = ExtractParameters(ctor);
+    if (args == null)
+      yield break;
+
     if (args.Count == 0)
     {
       T fixture = factory();

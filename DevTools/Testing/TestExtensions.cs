@@ -123,7 +123,8 @@ public static class TestExtensions
     List<object[]> args = [];
     if (pinfo.GetCustomAttribute<ParametersSourceAttribute>() is { } sourceAttr)
     {
-      AddArgsFromParamSource(sourceAttr.Type ?? type, sourceAttr.Name);
+      if (!TryAddArgs(() => AddArgsFromParamSource(sourceAttr.Type ?? type, sourceAttr.Name)))
+        return null;
     }
     else if (pinfo.GetCustomAttribute<ParametersAttribute>() is { } paramsAttr)
     {
@@ -140,13 +141,30 @@ public static class TestExtensions
     }
     else if (pinfo.GetCustomAttribute<DefsSourceAttribute>() is { } defParamAttr)
     {
-      AddArgsFromDefParameter(defParamAttr);
+      if (!TryAddArgs(() => AddArgsFromDefParameter(defParamAttr)))
+        return null;
     }
     else
     {
       Log.Error($"Unable to register test fixture {type.Name}. MethodBase has parameters with no input attribute.");
     }
     return args;
+
+    // An exception that leaves this method would keep the fixture's remaining methods from being registered.
+    bool TryAddArgs(Action addArgs)
+    {
+      try
+      {
+        addArgs();
+        return true;
+      }
+      catch (Exception ex)
+      {
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The source of its parameter threw an " +
+          $"exception.\n{ex}");
+        return false;
+      }
+    }
 
     void AddArgsFromDefParameter(DefsSourceAttribute attribute)
     {

@@ -31,11 +31,13 @@ public static class DevLog
     logger?.Flush();
   }
 
-  public static void EnableLogger([NotNull] Logger.Config config)
+  /// <param name="config">Settings of the log.</param>
+  /// <param name="append">Whether to keep what the log file already contains.</param>
+  public static void EnableLogger([NotNull] Logger.Config config, bool append = false)
   {
     Assert.IsNotNull(config.writer);
     logger = (Logger)GenGeneric.InvokeStaticGenericMethod(
-      typeof(Logger), config.writer, nameof(Logger.Create), config);
+      typeof(Logger), config.writer, nameof(Logger.Create), config, append);
   }
 
   public static void DisableLogger()
@@ -47,9 +49,9 @@ public static class DevLog
 
   public readonly struct Enabler : IDisposable
   {
-    public Enabler([NotNull] Logger.Config config)
+    public Enabler([NotNull] Logger.Config config, bool append = false)
     {
-      EnableLogger(config);
+      EnableLogger(config, append);
     }
 
     void IDisposable.Dispose()

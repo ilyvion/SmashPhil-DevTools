@@ -21,8 +21,7 @@ internal sealed class TestProcess
   private const int DefaultTimeOut = 600; // 10 minutes
 
   // Parent launch arguments that the child must share to use the same save/config/log locations.
-  // The log file is suffixed with the job's child index so siblings from the same plan don't
-  // overwrite each other's log.
+  // The log file has the suffix from GetLogSuffix so children don't overwrite each other's log.
   private const string LogFileArg = "-logfile";
   private static readonly string[] InheritedArgs = ["-savedatafolder", LogFileArg];
 
@@ -31,13 +30,15 @@ internal sealed class TestProcess
   private static readonly string[] InheritedFlags = ["-NoWindow", "-NoFileLog"];
 
   // Without -logfile (RimWorld 1.7 has none), the child's stdout and stderr are written to
-  // Player-child<N>.log in the test log folder instead.
+  // Player<suffix>.log in the test log folder instead.
   private const string ChildLogFileName = "Player";
   private const string ChildLogFileExt = ".log";
   private static readonly Regex TerminalEscapeCodes = new(@"\x1b\[[0-9;]*[A-Za-z]");
 
   // Passed to the child so it can identify itself among its siblings, e.g. in its own logging.
   private const string ChildIndexArg = "--child-index";
+
+  private static readonly Regex UnsafeFileNameCharacters = new(@"[^\w.-]");
 
   private Process process;
   private StreamWriter childLog;
@@ -46,6 +47,9 @@ internal sealed class TestProcess
 
   public ModContentPack mod;
   public TestPlanJob job;
+  public string planName;
+
+  internal static bool IsChild => Environment.GetEnvironmentVariable(ChildVariable) == "1";
 
   [OneTimeSetUp]
   private void SpawnProcess()
@@ -82,7 +86,7 @@ internal sealed class TestProcess
       if (arg == LogFileArg)
       {
         value = Path.Combine(Path.GetDirectoryName(value) ?? "",
-          $"{Path.GetFileNameWithoutExtension(value)}-child{job.childIndex}{Path.GetExtension(value)}");
+          $"{Path.GetFileNameWithoutExtension(value)}{LogSuffix}{Path.GetExtension(value)}");
         childHasLogFile = true;
       }
       // The game only recognizes -savedatafolder in the -name=value form; -logfile takes a separate value.
@@ -117,13 +121,25 @@ internal sealed class TestProcess
     }
   }
 
+  private string LogSuffix => GetLogSuffix(planName, job.childIndex, DevHarmony.Args is { Runs.Count: > 1 });
+
+  /// <summary>
+  /// Suffix for the name of a child's log file. The child index only tells the jobs of one plan apart, so the plan's name
+  /// is included when the command line asks for more than one run.
+  /// </summary>
+  internal static string GetLogSuffix(string planName, int childIndex, bool includePlan)
+  {
+    string plan = includePlan ? $"-{UnsafeFileNameCharacters.Replace(planName, "_")}" : "";
+    return $"{plan}-child{childIndex}";
+  }
+
   private void RedirectOutputToChildLog()
   {
     string folder = (DevHarmony.GetDevTool<TestPlanManager>(mod) as ITestManager)?.Config?.LogConfig?.folder;
     if (folder.NullOrEmpty())
       return;
 
-    string path = Path.Combine(folder, $"{ChildLogFileName}-child{job.childIndex}{ChildLogFileExt}");
+    string path = Path.Combine(folder, $"{ChildLogFileName}{LogSuffix}{ChildLogFileExt}");
     Directory.CreateDirectory(folder);
     childLog = new StreamWriter(path, append: false) { AutoFlush = true };
     process.StartInfo.RedirectStandardOutput = true;

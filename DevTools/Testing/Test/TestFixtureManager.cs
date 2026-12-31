@@ -1,9 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using JetBrains.Annotations;
-using UnityEngine;
 using Verse;
 
 namespace DevTools.Testing;
@@ -120,14 +118,6 @@ public class TestFixtureManager : IDevToolWithMenu, ITestManager
       GenGeneric.InvokeStaticGenericMethod(typeof(Test), Config.log.report, nameof(Test.GenerateReport),
         args: [Config.log.folder, this]);
     }
-    if (DevHarmony.Args is { exitOnFinish: true })
-    {
-      bool anyFailed = TestFixtures.Any(group => group.Status == Status.Failed);
-      DevLog.Write($"Test runner finished. Result: {(anyFailed ? "Failed" : "Passed")}");
-      Application.Quit(anyFailed ? 1 : 0);
-      return;
-    }
-    OpenMenu();
   }
 
   public void RunAll()

@@ -53,6 +53,20 @@ internal class Test_CommandLineRuns
   }
 
   [Test]
+  private void PlanGivenTwiceIsFound()
+  {
+    Expect.AreEqual("One", RepeatedPlan("--test-plan", "One", "--test-plan", "Two", "-p", "One"));
+    Expect.AreEqual("one", RepeatedPlan("--test-plan", "One", "--test-plan", "one", "--where", "A"));
+  }
+
+  [Test]
+  private void OtherRunsCanBeRepeated()
+  {
+    Expect.IsNull(RepeatedPlan("--test-plan", "One", "--test-plan", "Two"));
+    Expect.IsNull(RepeatedPlan("--test", "--test", "--smoke-test", "--smoke-test", "--test-plan", "One"));
+  }
+
+  [Test]
   private void ExitCodeCoversEveryRun()
   {
     Expect.AreEqual(0, ExitCode(RunResult.Passed, RunResult.Passed));
@@ -99,6 +113,11 @@ internal class Test_CommandLineRuns
   {
     using Logger logger = Logger.Create<TextLogWriter>(config, append);
     logger.Write(message);
+  }
+
+  private static string RepeatedPlan(params string[] args)
+  {
+    return CommandRunner.FindRepeatedPlan(CommandRunner.Parse(["game", .. args]).Runs);
   }
 
   private static int ExitCode(params RunResult[] results)

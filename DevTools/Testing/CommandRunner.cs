@@ -135,6 +135,11 @@ internal static class CommandRunner
       return result;
 
     result.mod = mod;
+    if (FindRepeatedPlan(result.Runs) is { } repeatedPlan)
+    {
+      NothingToRun(result, $"Test plan {repeatedPlan} is given more than once.");
+      return result;
+    }
     TestRunSequence sequence = new(result.exitOnFinish);
     foreach (Run run in result.Runs)
     {
@@ -150,6 +155,17 @@ internal static class CommandRunner
     }
     sequence.Start();
     return result;
+  }
+
+  /// <summary>
+  /// The name of the first test plan that an earlier run already has, or null. The logs of a plan's child processes are
+  /// named after the plan, so a second run of it would overwrite those of the first.
+  /// </summary>
+  internal static string FindRepeatedPlan(IEnumerable<Run> runs)
+  {
+    // Ignores case like TestPlanManager.FindPlan.
+    HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+    return runs.Select(run => run.TestPlan).FirstOrDefault(name => name != null && !names.Add(name));
   }
 
   private static bool TryAddRun(TestRunSequence sequence, ModContentPack mod, Run run, out string error)

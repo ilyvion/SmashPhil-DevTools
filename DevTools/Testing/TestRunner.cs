@@ -268,7 +268,8 @@ public sealed class TestRunner
 
           foreach (ITestFunction function in functions)
           {
-            if (ShouldStop(function))
+            // The fixture can have failed before its first test.
+            if (ShouldStop(fixture) || ShouldStop(function))
               break;
 
             Assert.IsFalse(function.MissingRequiredMods());

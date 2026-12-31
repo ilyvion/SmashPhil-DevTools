@@ -108,10 +108,7 @@ internal sealed class TestSession : IDisposable
     }
 
     if (process is null)
-    {
-      await Console.Error.WriteLineAsync("Unable to start process");
-      return;
-    }
+      throw new InvalidOperationException("Unable to start process");
 
     using TcpClient client = await AcceptGameAsync(listener);
     using StreamReader reader = new(client.GetStream());

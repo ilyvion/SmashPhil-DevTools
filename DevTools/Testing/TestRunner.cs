@@ -172,8 +172,14 @@ public sealed class TestRunner
       {
         using LogWatcher fxWatcher = new(testManager.Config, fixture);
 
-        object instance = fixture.CreateInstance();
-        FixtureGameSettings fxtSettings = new(instance);
+        if (!TryCreateInstance(fixture, out object instance, out FixtureGameSettings fxtSettings,
+          out Exception creationException))
+        {
+          Test.Fail(creationException);
+          SkipAll(fixture, functions);
+          goto FixtureFinished;
+        }
+
         // Scene change for test type
         bool hasSaveFile = !fixture.SaveFile.NullOrEmpty();
         bool needsRegen = fxtSettings.NeedsReload || restoreEnvironment;
@@ -382,6 +388,29 @@ public sealed class TestRunner
           }
         }
       }
+    }
+  }
+
+  /// <summary>
+  /// Creates the instance that a fixture's tests run on, and reads its game settings.
+  /// </summary>
+  /// <returns>False if either threw <paramref name="exception"/>.</returns>
+  internal static bool TryCreateInstance(ITestFixture fixture, out object instance, out FixtureGameSettings settings,
+    out Exception exception)
+  {
+    try
+    {
+      instance = fixture.CreateInstance();
+      settings = new FixtureGameSettings(instance);
+      exception = null;
+      return true;
+    }
+    catch (Exception ex)
+    {
+      instance = null;
+      settings = default;
+      exception = ex;
+      return false;
     }
   }
 
@@ -759,7 +788,7 @@ public sealed class TestRunner
     }
   }
 
-  private readonly struct FixtureGameSettings
+  internal readonly struct FixtureGameSettings
   {
     public readonly WorldGenerationSettings worldGen;
     public readonly Scenario scenario;

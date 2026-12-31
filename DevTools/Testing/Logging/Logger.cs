@@ -20,7 +20,7 @@ public class Logger : IDisposable
   private Mutex writerMutex;
   private Mutex ownerMutex;
 
-  private Logger(Config config)
+  private Logger(Config config, bool append)
   {
     LogConfig = config;
     // The log folder isn't guaranteed to exist yet, e.g. a fresh persistent data folder on macOS
@@ -32,26 +32,30 @@ public class Logger : IDisposable
     writerMutex = new Mutex(false, $"LoggerMutex_{Config.LogFileName}");
     file = new FileInfo(config.FullPath);
     IsOwner = ownerMutex.WaitOne(0);
-    if (IsOwner && Environment.GetEnvironmentVariable(TestProcess.ChildVariable) == "1")
+    if (IsOwner && (append || TestProcess.IsChild))
     {
       // Named mutexes aren't reliably arbitrated cross-process under Mono on Linux, so the race above
       // can spuriously hand ownership to a test-plan child even while the parent still holds it. A
       // child must never truncate the shared log its parent and siblings are appending to, so it
-      // unconditionally declines ownership rather than trusting the race.
+      // unconditionally declines ownership rather than trusting the race. A run that appends to the
+      // log of an earlier one in the same process declines it for the same reason.
       ownerMutex.ReleaseMutex();
       IsOwner = false;
     }
   }
 
+  /// <summary>
+  /// Whether this logger starts the log file anew. If not, the writer must append to it.
+  /// </summary>
   public bool IsOwner { get; }
 
   public bool Disposed { get; private set; }
 
   public Config LogConfig { get; private set; }
 
-  public static Logger Create<T>(Config config) where T : ILogWriter
+  public static Logger Create<T>(Config config, bool append) where T : ILogWriter
   {
-    Logger logger = new(config);
+    Logger logger = new(config, append);
     logger.writer = (ILogWriter)Activator.CreateInstance(typeof(T), args: logger);
     logger.InitializeWriter();
     return logger;

@@ -15,6 +15,18 @@ Keep `develop` checked out here, since the mods build from this directory's work
    .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
    ```
 
+### Avoid tangling the branches
+
+The branches exist so that each improvement can be offered to upstream on its own. Whenever possible, a branch starts from `phil/develop` and contains only its own commits, without merges of other `fork/*` branches.
+
+- When a change seems to need code from another branch, first look for a way to write it, and its tests, without that code.
+- Resolve conflicts between branches where they are merged onto `develop`, not by merging one branch into another.
+- Start a branch from another one only when the change can't work without it. Ask the user before creating a branch that starts from several.
+
+### Keep changes to upstream's code small
+
+Upstream is unlikely to accept a pull request with huge changes. Change as little of the code that comes from upstream as the improvement needs: leave out refactoring, renaming, moving and reformatting that it can do without, and prefer adding code to rewriting what is there.
+
 The `fork-branches` skill (`.claude/skills/fork-branches/SKILL.md`) describes how to choose or create a branch, how to rebuild `develop` when upstream updates, and how to retire a branch that upstream has merged.
 
 ## Update the reference docs with every change

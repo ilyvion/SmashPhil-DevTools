@@ -12,6 +12,8 @@ internal static class CommandRunner
 {
   internal const int NothingToRunExitCode = 2;
 
+  internal const string FailFastArg = "--fail-fast";
+
   private const string RunPlanArg = "--test-plan";
 
   /// <summary>
@@ -81,6 +83,9 @@ internal static class CommandRunner
         case ExitAtEndArg or ExitAtEndShort:
           result.exitOnFinish = true;
           break;
+        case FailFastArg:
+          result.failFast = true;
+          break;
         case ChildIndexArg:
           if (i + 1 < args.Length)
             result.childIndex = int.Parse(args[++i]);
@@ -140,7 +145,7 @@ internal static class CommandRunner
       NothingToRun(result, repeatedPlanError);
       return result;
     }
-    TestRunSequence sequence = new(result.exitOnFinish);
+    TestRunSequence sequence = new(result.exitOnFinish, result.failFast);
     foreach (Run run in result.Runs)
     {
       if (!TryAddRun(sequence, mod, run, out string error))
@@ -289,6 +294,7 @@ internal static class CommandRunner
     public ModContentPack mod;
     public bool hideWindow;
     public bool exitOnFinish;
+    public bool failFast;
     public bool headless;
     public int childIndex = -1;
 

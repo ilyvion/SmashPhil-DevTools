@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -26,8 +27,9 @@ internal sealed class TestProcess
   private static readonly string[] InheritedArgs = ["-savedatafolder", LogFileArg];
 
   // Parent launch flags passed on to the child; an unfocused child window idles instead of running its tests,
-  // and -NoFileLog keeps the child from writing the game's default Player.log.
-  private static readonly string[] InheritedFlags = ["-NoWindow", "-NoFileLog"];
+  // -NoFileLog keeps the child from writing the game's default Player.log, and without --fail-fast the child
+  // would go on after its first failure.
+  private static readonly string[] InheritedFlags = ["-NoWindow", "-NoFileLog", CommandRunner.FailFastArg];
 
   // Without -logfile (RimWorld 1.7 has none), the child's stdout and stderr are written to
   // Player<suffix>.log in the test log folder instead.
@@ -92,10 +94,9 @@ internal sealed class TestProcess
       // The game only recognizes -savedatafolder in the -name=value form; -logfile takes a separate value.
       claBuilder.Append(arg == LogFileArg ? $" {arg} \"{value}\"" : $" {arg}=\"{value}\"");
     }
-    foreach (string flag in InheritedFlags)
+    foreach (string flag in FlagsToInherit(job.commandLineArgs, Environment.GetCommandLineArgs()))
     {
-      if (!ContainsArg(job.commandLineArgs, flag) && HasParentFlag(flag))
-        claBuilder.Append($" {flag}");
+      claBuilder.Append($" {flag}");
     }
     if (!job.commandLineArgs.NullOrEmpty())
     {
@@ -235,10 +236,13 @@ internal sealed class TestProcess
     return null;
   }
 
-  private static bool HasParentFlag(string name)
+  /// <summary>
+  /// The flags of the parent's command line that a child gets in addition to its job's own arguments.
+  /// </summary>
+  internal static IEnumerable<string> FlagsToInherit(string jobArgs, string[] parentArgs)
   {
-    return Environment.GetCommandLineArgs().Skip(1)
-      .Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+    return InheritedFlags.Where(flag => !ContainsArg(jobArgs, flag) &&
+      parentArgs.Skip(1).Any(arg => string.Equals(arg, flag, StringComparison.OrdinalIgnoreCase)));
   }
 
   private static bool IsArg(string arg, string name)

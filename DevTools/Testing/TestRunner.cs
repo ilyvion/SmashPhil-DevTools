@@ -30,6 +30,8 @@ public sealed class TestRunner
 
   private TestFilter testFilter = new();
 
+  private int tcpPort;
+  private string tcpSessionId;
   private Map currentMap;
   private TransitionState state = TransitionState.Idle;
 
@@ -70,6 +72,12 @@ public sealed class TestRunner
     testFilter += function;
   }
 
+  public void AddTcpConnection(int port, string sessionId)
+  {
+    tcpPort = port;
+    tcpSessionId = sessionId;
+  }
+
   public void AddTestActions(ITestActions testActions)
   {
     AddPreTestAction(testActions.PreTest);
@@ -96,6 +104,7 @@ public sealed class TestRunner
   {
     TestRunSequence sequence = new(exitAtEnd: false);
     sequence.Add(this, "tests", "Test runner");
+    sequence.AddTcpConnection(tcpPort, tcpSessionId);
     sequence.Start();
   }
 

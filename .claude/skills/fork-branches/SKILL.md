@@ -14,7 +14,9 @@ Additional instructions: $ARGUMENTS
 
 `develop` is `phil/develop`'s HEAD with the `fork/*` branches merged onto it, and nothing else. The branches are never rebased, so their commits keep their hashes. `develop` gets new ones at each rebuild.
 
-`branches.txt` in this folder lists the branches in the order they are merged, with the theme of each. Every rebuild follows it, so `develop` keeps the same shape. `fork/<name> from fork/<other>` marks a branch that starts from another one, and `from fork/<a>, fork/<b>` one that starts from a merge of several. It must always contain those branches' latest commits, so they are merged into it: `commit` does this for every branch that is behind, and `sync` does only this. A rebuild stops while a branch is behind. The script stops when the list and the branches that exist differ.
+`branches.txt` in this folder lists the branches in the order they are merged, with the theme of each. Every rebuild follows it, so `develop` keeps the same shape. The script stops when the list and the branches that exist differ.
+
+Each branch is meant to be offered to upstream by itself, so it contains only its own commits and starts from `phil/develop`. `fork/<name> from fork/<other>` marks the exception: a branch that can't work without another one, and so can only be offered after it. Never merge a `fork/*` branch into another. Later commits of the other branch meet it on `develop`.
 
 `fork_branches.py` in this folder does the mechanical part. Run it with `--help` for its options. `RW` below is `/home/alex/Documents/Projects/RimWorld`.
 
@@ -26,14 +28,20 @@ The commit goes to the branch the change belongs to, and that branch is then mer
 2. Choose the branch:
    - **It improves or fixes something the fork added:** the branch that added it. `git log --oneline phil/develop..fork/<name> -- <path>` shows which one has the commits.
    - **It is new, but fits a theme in `branches.txt`:** that theme's branch.
-   - **It belongs to none of them:** a new branch. Add it to `branches.txt` with its theme: after the branch it starts from, if any, and before `fork/tooling`, which stays last. Otherwise put it after the existing ones, and don't reorder those. Pass `--new` in step 3, or `--new fork/<other>` if the change needs code from another branch, which its line in `branches.txt` then names with `from fork/<other>`. If it needs code from several, name them all in both places (`--new fork/<a> fork/<b>`). Then commit `branches.txt` to `fork/tooling` in the same way.
+   - **It belongs to none of them:** a new branch. Add it to `branches.txt` with its theme, after the existing ones, but before `fork/tooling`, which stays last. Don't reorder the others. Pass `--new` in step 3. Then commit `branches.txt` to `fork/tooling` in the same way.
 3. Commit with the script instead of `git commit`. List every changed file, new and deleted ones included:
    ```bash
    .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
    ```
-   If the change doesn't apply to the branch, it needs code from another branch: use that branch, or a new one that starts from it, or from several. A change that belongs to several branches is one commit per branch, each with its own files.
+   A change that belongs to several branches is one commit per branch, each with its own files.
 
-   If the script stops after the commit because a branch that starts from this one conflicts with it, the commit is made, but that branch is behind. Follow the printed steps before anything else.
+   If the script says that the change doesn't apply to the branch, find out why, in this order:
+   - **It uses another branch's code, but can do without it:** rewrite the change, or its tests, so that it stands on the branch alone.
+   - **It only touches lines next to another branch's:** commit it to the branch in a worktree of its own, then merge the branch onto `develop` and resolve the conflict there, with `git -c rerere.enabled=true merge --no-ff`, so that the next rebuild reuses the resolution.
+   - **It extends what another branch added:** it belongs to that branch.
+   - **It can't work without another branch, but is an improvement of its own:** a new branch that starts from that one. Its line in `branches.txt` says `from fork/<other>`, and step 3 gets `--new fork/<other>`. If it needs several, ask the user.
+
+   Code that only RimWorld 1.6 needs belongs to `fork/rimworld-1.6`, since upstream targets 1.7 only. The other branches don't use `v1_6` or `v1_7`. `TcpBridge.v1_6.cs` is an example of how to avoid it: a stand-in for a class that 1.6 leaves out, so that the code using the class is the same for both versions.
 4. Update the reference docs as `CLAUDE.md` says.
 
 The merges made this way are on top of `develop` in the order the changes were made. The next rebuild replaces them with a single merge per branch, in the order of `branches.txt`.

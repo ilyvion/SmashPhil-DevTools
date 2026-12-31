@@ -8,4 +8,5 @@ fork/test-runs       # how a test run behaves and reports: startup, window, audi
 fork/skipped-tests   # reporting fixtures that fail outside their tests, and the tests skipped for it
 fork/test-plans      # test plans and their child processes
 fork/several-runs from fork/test-plans   # several test runs in one launch: command line, log, exit code
+fork/test-adapter    # the adapter for dotnet test and IDEs, and its tests
 fork/tooling         # CLAUDE.md and .claude/; always last

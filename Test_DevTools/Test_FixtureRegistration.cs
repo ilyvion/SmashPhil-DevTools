@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Linq;
 using System.Text.RegularExpressions;
 using DevTools.Testing;
@@ -11,6 +12,7 @@ namespace DevTools.Tests;
 internal class Test_FixtureRegistration
 {
   private const string NullArgumentsLogged = "^Unable to register .*argument array.* is null";
+  private const string SourceExceptionLogged = "^Unable to register .*source.* threw an exception";
 
   [Test]
   private void ArgumentsWithTheSameTextEachGetAFixture()
@@ -64,10 +66,50 @@ internal class Test_FixtureRegistration
     AssertLogged($"{nameof(NullForTheConstructor)}..ctor");
   }
 
-  private static void AssertLogged(string method)
+  [ErrorsAllowed(SourceExceptionLogged)]
+  [TestCase(nameof(ThrowingSources.FromNullField))]
+  [TestCase(nameof(ThrowingSources.FromFieldThatIsNoArray))]
+  [TestCase(nameof(ThrowingSources.FromMethodThatThrows))]
+  [TestCase(nameof(ThrowingSources.FromIteratorThatThrows))]
+  [TestCase(nameof(ThrowingSources.FromMethodThatReturnsNull))]
+  [TestCase(nameof(ThrowingSources.FromMethodWithParameters))]
+  [TestCase(nameof(ThrowingSources.FromDefsWithFilterThatThrows))]
+  [TestCase(nameof(ThrowingSources.FromDefsWithFilterThatReturnsNoBool))]
+  private void SourceThatThrowsGivesNoArguments(string methodName)
+  {
+    Assert.IsNull(TestExtensions.ExtractParameters(typeof(ThrowingSources).GetMethod(methodName)));
+    AssertLogged($"{nameof(ThrowingSources)}.{methodName}.", SourceExceptionLogged);
+  }
+
+  [Test, ErrorsAllowed(SourceExceptionLogged)]
+  private void TestsWithSourcesThatThrowAreLeftOutAlone()
+  {
+    TestFixture fixture = new(new AssemblyModule(GetType().Assembly), typeof(ThrowingSources), TestType.MainMenu);
+    fixture.AddFromType(typeof(ThrowingSources));
+
+    string[] names = fixture.TestFunctions.Select(function => function.Name).OrderBy(name => name).ToArray();
+    Assert.AreEqual($"{nameof(ThrowingSources.After)},{nameof(ThrowingSources.Before)}", string.Join(",", names));
+    ThrowingSources instance = new();
+    Assert.IsTrue(((ITestFixture)fixture).SetUp(instance));
+    Assert.IsTrue(instance.isSetUp);
+  }
+
+  [Test, ErrorsAllowed(SourceExceptionLogged)]
+  private void FixtureWithSourceThatThrowsIsNotCreated()
+  {
+    Type type = typeof(ThrowingSourceForTheConstructor);
+    TestFixture[] fixtures = TestExtensions.CreateAllFixtures(
+      () => new TestFixture(new AssemblyModule(type.Assembly), type, TestType.MainMenu), type,
+      type.GetConstructors()[0]).ToArray();
+
+    Assert.AreEqual(0, fixtures.Length);
+    AssertLogged($"{nameof(ThrowingSourceForTheConstructor)}..ctor", SourceExceptionLogged);
+  }
+
+  private static void AssertLogged(string method, string pattern = NullArgumentsLogged)
   {
     Assert.IsTrue(Log.Messages.Any(message => message.text.Contains(method) &&
-      Regex.IsMatch(message.text, NullArgumentsLogged)));
+      Regex.IsMatch(message.text, pattern)));
   }
 
   private static ITestFixture[] Register(params Type[] types)
@@ -115,6 +157,114 @@ internal class Test_FixtureRegistration
     }
   }
 #pragma warning restore DT0008
+
+  // The classes whose sources throw have no [TestFixture] for the same reason.
+#pragma warning disable DT0007
+  private class ThrowingSources
+  {
+    public static readonly object[] NullField = null;
+    public static readonly object NoArray = new();
+
+    public bool isSetUp;
+
+    public static IEnumerable Throws()
+    {
+      throw new InvalidOperationException();
+    }
+
+    public static IEnumerable ThrowsAfterTheFirst()
+    {
+      yield return "first";
+      throw new InvalidOperationException();
+    }
+
+    public static IEnumerable ReturnsNull()
+    {
+      return null;
+    }
+
+    public static IEnumerable HasParameters(int count)
+    {
+      return new object[count];
+    }
+
+    public static bool FilterThrows(Def def)
+    {
+      throw new InvalidOperationException();
+    }
+
+    public static string FilterReturnsNoBool(Def def)
+    {
+      return def.defName;
+    }
+
+    [Test]
+    public void Before()
+    {
+    }
+
+    [Test]
+    public void FromNullField([ParametersSource(nameof(NullField))] object value)
+    {
+    }
+
+    [Test]
+    public void FromFieldThatIsNoArray([ParametersSource(nameof(NoArray))] object value)
+    {
+    }
+
+    [Test]
+    public void FromMethodThatThrows([ParametersSource(nameof(Throws))] object value)
+    {
+    }
+
+    [Test]
+    public void FromIteratorThatThrows([ParametersSource(nameof(ThrowsAfterTheFirst))] object value)
+    {
+    }
+
+    [Test]
+    public void FromMethodThatReturnsNull([ParametersSource(nameof(ReturnsNull))] object value)
+    {
+    }
+
+    [Test]
+    public void FromMethodWithParameters([ParametersSource(nameof(HasParameters))] object value)
+    {
+    }
+
+    [Test]
+    public void FromDefsWithFilterThatThrows(
+      [DefsSource(typeof(ThrowingSources), nameof(FilterThrows))] ThingDef def)
+    {
+    }
+
+    [Test]
+    public void FromDefsWithFilterThatReturnsNoBool(
+      [DefsSource(typeof(ThrowingSources), nameof(FilterReturnsNoBool))] ThingDef def)
+    {
+    }
+
+    [SetUp]
+    public void SetUp()
+    {
+      isSetUp = true;
+    }
+
+    [Test]
+    public void After()
+    {
+    }
+  }
+
+  private class ThrowingSourceForTheConstructor
+  {
+    public ThrowingSourceForTheConstructor(
+      [ParametersSource(typeof(ThrowingSources), nameof(ThrowingSources.Throws))] object value)
+    {
+    }
+  }
+#pragma warning restore DT0007
 
   private sealed class PlainValue;
 

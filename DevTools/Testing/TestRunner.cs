@@ -554,15 +554,34 @@ public sealed class TestRunner
 
   private IEnumerator WaitTillLoaded(ProgramState programState)
   {
-    state = TransitionState.Transitioning;
+    // Generating a map can fail before the wait for it begins.
+    if (state != TransitionState.Failed)
+      state = TransitionState.Transitioning;
     try
     {
-      while (Verse.Current.ProgramState != programState || LongEventHandler.AnyEventNowOrWaiting)
+      while (state != TransitionState.Failed &&
+        (Verse.Current.ProgramState != programState || LongEventHandler.AnyEventNowOrWaiting))
       {
-        if (state == TransitionState.Failed)
-          yield break;
+        // The game goes back to the main menu by itself when it can't generate a map or load a save.
+        if (programState == ProgramState.Playing && GenScene.InEntryScene && !LongEventHandler.AnyEventNowOrWaiting)
+          state = TransitionState.Failed;
+        else
+          yield return null;
+      }
 
-        yield return null;
+      if (state == TransitionState.Failed)
+      {
+        // A failed event still loads its scene, which would otherwise replace the main menu.
+        while (LongEventHandler.AnyEventNowOrWaiting)
+          yield return null;
+
+        if (Verse.Current.Game != null)
+        {
+          GenScene.GoToMainMenu();
+          while (LongEventHandler.AnyEventNowOrWaiting)
+            yield return null;
+        }
+        throw new InvalidOperationException("Unable to generate or load the game. Player.log has the reason.");
       }
     }
     finally

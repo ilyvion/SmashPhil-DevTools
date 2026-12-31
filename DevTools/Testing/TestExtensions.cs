@@ -95,6 +95,10 @@ public static class TestExtensions
            ModLister.AnyModActiveNoSuffix(loadIfModsInactive.PackageIds);
   }
 
+  /// <returns>
+  /// The arguments of each test or fixture to register for a method or constructor. Empty to register one without
+  /// arguments, or null to register none.
+  /// </returns>
   public static List<object[]> ExtractParameters(MethodBase method)
   {
     ParameterInfo[] parameters = method.GetParameters();
@@ -123,6 +127,12 @@ public static class TestExtensions
     }
     else if (pinfo.GetCustomAttribute<ParametersAttribute>() is { } paramsAttr)
     {
+      if (paramsAttr.Arguments == null)
+      {
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The argument array of its Parameters attribute " +
+          "is null.");
+        return null;
+      }
       foreach (object obj in paramsAttr.Arguments)
       {
         args.Add([obj]);
@@ -198,6 +208,9 @@ public static class TestExtensions
     where T : ITestFixture
   {
     List<object[]> args = ExtractParameters(ctor);
+    if (args == null)
+      yield break;
+
     if (args.Count == 0)
     {
       T fixture = factory();

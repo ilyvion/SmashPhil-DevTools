@@ -208,8 +208,11 @@ public sealed class TestDiscoverer : ITestDiscoverer
       return [];
     }
 
-    if (attributes.Find(attr => attr.AttributeType.FullName == DevToolTypes.Parameters) is not { } attribute ||
-        GetArguments(attribute, method, logger) is not { } args)
+    // The game logs an error for a parameter without a source, but registers the test without arguments
+    if (attributes.Find(attr => attr.AttributeType.FullName == DevToolTypes.Parameters) is not { } attribute)
+      return [""];
+
+    if (GetArguments(attribute, method, logger) is not { } args)
       return [];
 
     return args.Length == 0 ? [""] : args.Select(arg => JoinArguments([arg]));

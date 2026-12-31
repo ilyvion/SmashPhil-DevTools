@@ -58,6 +58,7 @@ namespace DevTools.TestAdapter.Tests
     [InlineData(nameof(SampleFixture.TypeCase), "(DevTools.TestAdapter.Tests.TestDiscovererTests+Order)")]
     [InlineData(nameof(SampleFixture.NoParameterValues), "")]
     [InlineData(nameof(SampleFixture.SeveralParameters), "")]
+    [InlineData(nameof(SampleFixture.ParameterWithoutAttribute), "")]
     public void TestsHaveTheNamesThatTheGameGivesThem(string method, params string[] arguments)
     {
       string prefix = $"{typeof(SampleFixture).FullName}.{method}";
@@ -71,6 +72,7 @@ namespace DevTools.TestAdapter.Tests
     [InlineData(typeof(FixtureWithArguments), "(1)", "(2)", "(1)#2")]
     [InlineData(typeof(FixtureWithEnumArgument), "(Second)")]
     [InlineData(typeof(FixtureWithSeveralParameters), "")]
+    [InlineData(typeof(FixtureWithoutParameterAttribute), "")]
     [InlineData(typeof(FixtureWithSource))]
     [InlineData(typeof(FixtureWithTwoConstructors))]
     public void FixturesHaveTheNamesThatTheGameGivesThem(Type fixture, params string[] arguments)
@@ -308,6 +310,11 @@ namespace DevTools.TestAdapter.Tests
       }
 
       [Test]
+      public void ParameterWithoutAttribute(int number)
+      {
+      }
+
+      [Test]
       public void SourceParameter([ParametersSource("Numbers")] int number)
       {
       }
@@ -444,6 +451,15 @@ namespace DevTools.TestAdapter.Tests
 
     [TestFixture]
     private sealed class FixtureWithSeveralParameters([Parameters(1)] int first, [Parameters(2)] int second)
+    {
+      [Test]
+      public void Plain()
+      {
+      }
+    }
+
+    [TestFixture]
+    private sealed class FixtureWithoutParameterAttribute(int number)
     {
       [Test]
       public void Plain()

@@ -41,7 +41,12 @@ public sealed class TestDiscoverer : ITestDiscoverer
       }
       else
       {
-        using var assemblyDef = AssemblyDefinition.ReadAssembly(source);
+        using DefaultAssemblyResolver resolver = new();
+        // A mod's assemblies are usually next to its tests, and the game's are next to its executable
+        resolver.AddSearchDirectory(Path.GetDirectoryName(source));
+        resolver.AddSearchDirectory(Path.GetDirectoryName(settings.ExePath));
+        using var assemblyDef = AssemblyDefinition.ReadAssembly(source,
+          new ReaderParameters { AssemblyResolver = resolver });
         LoadFromDefinitions(source, assemblyDef, logger, discoverySink);
       }
     }
@@ -100,14 +105,14 @@ public sealed class TestDiscoverer : ITestDiscoverer
   {
     foreach (TypeDefinition type in GetTypes(def.MainModule.Types))
     {
-      if (!type.IsClass || !HasAttribute(type, DevToolTypes.TestFixture))
+      if (!type.IsClass || type.IsAbstract || !HasAttribute(GetAttributes(type), DevToolTypes.TestFixture))
         continue;
 
       List<string> fixtureNames = GetFixtureNames(type, logger);
       if (fixtureNames.Count == 0)
         continue;
 
-      foreach (MethodDefinition method in type.Methods)
+      foreach (MethodDefinition method in GetMethods(type, logger))
       {
         List<string> names = AddTestsFrom(method, logger).ToList();
         foreach (string fixtureName in fixtureNames)
@@ -160,16 +165,17 @@ public sealed class TestDiscoverer : ITestDiscoverer
 
   private static IEnumerable<string> AddTestsFrom(MethodDefinition method, IMessageLogger logger)
   {
-    if (HasAttribute(method, DevToolTypes.Test))
+    List<CustomAttribute> attributes = GetDeclarations(method).SelectMany(decl => decl.CustomAttributes).ToList();
+    if (HasAttribute(attributes, DevToolTypes.Test))
     {
       foreach (string arguments in GetParameterTexts(method, logger))
       {
         yield return method.Name + arguments;
       }
     }
-    else if (HasAttribute(method, DevToolTypes.TestCase))
+    else if (HasAttribute(attributes, DevToolTypes.TestCase))
     {
-      foreach (CustomAttribute attribute in method.CustomAttributes)
+      foreach (CustomAttribute attribute in attributes)
       {
         if (attribute.AttributeType.FullName != DevToolTypes.TestCase)
           continue;
@@ -192,7 +198,17 @@ public sealed class TestDiscoverer : ITestDiscoverer
     if (method.Parameters is not { Count: 1 })
       return [""];
 
-    if (GetAttribute(method.Parameters[0], DevToolTypes.Parameters) is not { } attribute ||
+    List<CustomAttribute> attributes =
+      GetDeclarations(method).SelectMany(decl => decl.Parameters[0].CustomAttributes).ToList();
+    if (attributes.Any(attr => attr.AttributeType.FullName is DevToolTypes.ParametersSource or DevToolTypes.DefsSource))
+    {
+      logger.SendMessage(TestMessageLevel.Warning,
+        $"Tests of {ReflectionName(method.DeclaringType)}.{method.Name} are not listed, because only the game knows " +
+        "their arguments. Listing them takes the test manifest that the game writes.");
+      return [];
+    }
+
+    if (attributes.Find(attr => attr.AttributeType.FullName == DevToolTypes.Parameters) is not { } attribute ||
         GetArguments(attribute, method, logger) is not { } args)
       return [];
 
@@ -218,15 +234,79 @@ public sealed class TestDiscoverer : ITestDiscoverer
     return null;
   }
 
-  private static CustomAttribute GetAttribute(ICustomAttributeProvider member, string attribute)
+  /// <returns>
+  /// The methods that reflection gives the game for a type. They include inherited ones that aren't private or static.
+  /// </returns>
+  private static List<MethodDefinition> GetMethods(TypeDefinition type, IMessageLogger logger)
   {
-    return member.CustomAttributes.FirstOrDefault(attr => attr.AttributeType.FullName == attribute);
+    List<MethodDefinition> methods = [.. type.Methods];
+    TypeDefinition last = type;
+    foreach (TypeDefinition baseType in GetBaseTypes(type))
+    {
+      methods.AddRange(baseType.Methods
+        .Where(method => method is { IsPrivate: false, IsStatic: false, IsConstructor: false } &&
+          !methods.Exists(other => Overrides(other, method))).ToList());
+      last = baseType;
+    }
+    if (HasBaseType(last))
+    {
+      logger.SendMessage(TestMessageLevel.Warning,
+        $"Tests that {ReflectionName(type)} inherits from {ReflectionName(last.BaseType)} are not listed, because " +
+        "that type was not found.");
+    }
+    return methods;
   }
 
-  private static bool HasAttribute(ICustomAttributeProvider member, string attribute)
+  /// <returns>The types that a type inherits from, up to the first one that can't be found.</returns>
+  private static IEnumerable<TypeDefinition> GetBaseTypes(TypeDefinition type)
+  {
+    while (HasBaseType(type))
+    {
+      try
+      {
+        type = type.BaseType.Resolve();
+      }
+      catch (AssemblyResolutionException)
+      {
+        yield break;
+      }
+      if (type is null)
+        yield break;
+
+      yield return type;
+    }
+  }
+
+  private static bool HasBaseType(TypeDefinition type)
+  {
+    return type.BaseType is { FullName: not "System.Object" };
+  }
+
+  private static bool Overrides(MethodDefinition method, MethodDefinition baseMethod)
+  {
+    return method is { IsVirtual: true, IsNewSlot: false } && baseMethod.IsVirtual &&
+      method.Name == baseMethod.Name && method.Parameters.Count == baseMethod.Parameters.Count &&
+      method.Parameters.Zip(baseMethod.Parameters).All(pair =>
+        pair.Second.ParameterType.ContainsGenericParameter ||
+        pair.First.ParameterType.FullName == pair.Second.ParameterType.FullName);
+  }
+
+  /// <returns>A method and those that it overrides, whose attributes it inherits.</returns>
+  private static IEnumerable<MethodDefinition> GetDeclarations(MethodDefinition method)
+  {
+    return GetBaseTypes(method.DeclaringType).SelectMany(type => type.Methods)
+      .Where(baseMethod => Overrides(method, baseMethod)).Prepend(method);
+  }
+
+  private static IEnumerable<CustomAttribute> GetAttributes(TypeDefinition type)
+  {
+    return GetBaseTypes(type).Prepend(type).SelectMany(decl => decl.CustomAttributes);
+  }
+
+  private static bool HasAttribute(IEnumerable<CustomAttribute> attributes, string attribute)
   {
     bool matches = false;
-    foreach (CustomAttribute attr in member.CustomAttributes)
+    foreach (CustomAttribute attr in attributes)
     {
       string fullName = attr.AttributeType.FullName;
       if (fullName == DevToolTypes.Disabled)

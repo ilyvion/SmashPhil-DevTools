@@ -18,6 +18,12 @@ namespace DevTools.TestAdapter.Tests
   {
     private const string ConfigHome = "XDG_CONFIG_HOME";
 
+    // As long as the name of the assembly that it replaces
+    private const string MissingAssembly = "Microsoft.VisualStudio.TestPlatform.ObjectGone!";
+
+    private static readonly string EnumTest =
+      $"{typeof(SampleFixture).FullName}.{nameof(SampleFixture.EnumFromAnotherAssembly)}";
+
     private readonly string configHomeBefore = Environment.GetEnvironmentVariable(ConfigHome);
     private readonly DirectoryInfo configHome = Directory.CreateTempSubdirectory();
 
@@ -72,23 +78,91 @@ namespace DevTools.TestAdapter.Tests
       Assert.Equal(arguments.Select(argument => $"{fixture.FullName}{argument}.Plain"), names);
     }
 
+    // The game takes the tests and attributes that a type inherits, but no private or static methods.
+    [Theory]
+    [InlineData(typeof(BaseFixture))]
+    [InlineData(typeof(DerivedFixture), "Abstract", "Case(1)", "Case(2)", "Inherited", "Overridden", "Parameter(1)")]
+    [InlineData(typeof(FixtureWithGenericBase), "Generic(1)", "GenericInherited")]
+    [InlineData(typeof(FixtureWithDisabledBase))]
+    public void FixturesHaveTheTestsThatTheyInherit(Type fixture, params string[] tests)
+    {
+      IEnumerable<string> names = Discover().Select(test => test.DisplayName)
+        .Where(name => name.StartsWith($"{fixture.FullName}.", StringComparison.Ordinal));
+
+      Assert.Equal(tests.Select(test => $"{fixture.FullName}.{test}"), names.Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(FixtureWithSource), ".ctor")]
+    [InlineData(typeof(SampleFixture), nameof(SampleFixture.SourceParameter))]
+    [InlineData(typeof(SampleFixture), nameof(SampleFixture.DefsParameter))]
+    public void TestsWhoseArgumentsOnlyTheGameKnowsAreReported(Type fixture, string method)
+    {
+      Logger logger = new();
+
+      Discover(typeof(SampleFixture).Assembly.Location, logger);
+
+      Assert.Single(logger.Warnings, warning => warning.Contains($"{fixture.FullName}.{method} "));
+    }
+
     // An enum's names and size are in its assembly, which can be the game's or a mod's and not be next to the tests.
     [Fact]
     public void OnlyTestsWithAnEnumFromAMissingAssemblyAreLeftOut()
     {
-      const string AssemblyName = "TestPlatform.ObjectModel, Version";
-      const string MissingName = "TestPlatform.ObjectGone!, Version";
-      string contents = Encoding.Latin1.GetString(File.ReadAllBytes(typeof(SampleFixture).Assembly.Location));
-      Assert.Contains(AssemblyName, contents);
-      string source = Path.Combine(configHome.FullName, "MissingEnum.dll");
-      File.WriteAllBytes(source, Encoding.Latin1.GetBytes(contents.Replace(AssemblyName, MissingName)));
+      string source = WriteTestsReferencing(MissingAssembly);
       Logger logger = new();
 
       List<string> names = Discover(source, logger).Select(test => test.DisplayName).ToList();
 
-      string leftOut = $"{typeof(SampleFixture).FullName}.{nameof(SampleFixture.EnumFromAnotherAssembly)}";
-      Assert.Equal(Discover().Select(test => test.DisplayName).Where(name => name != $"{leftOut}(Failed)"), names);
-      Assert.Contains(leftOut, Assert.Single(logger.Warnings));
+      Assert.Equal(Discover().Select(test => test.DisplayName).Where(name => name != $"{EnumTest}(Failed)"), names);
+      Assert.Single(logger.Warnings, warning => warning.Contains(EnumTest));
+    }
+
+    [Fact]
+    public void AFixtureWhoseBaseTypeIsMissingKeepsItsOwnTests()
+    {
+      string source = WriteTestsReferencing(MissingAssembly);
+      Logger logger = new();
+
+      IEnumerable<string> names = Discover(source, logger).Select(test => test.DisplayName);
+
+      Assert.Contains($"{typeof(FixtureWithForeignBase).FullName}.Plain", names);
+      Assert.Single(logger.Warnings, warning => warning.Contains($"{typeof(FixtureWithForeignBase).FullName} inherits"));
+    }
+
+    [Theory]
+    [InlineData("game")]
+    [InlineData("tests")]
+    public void EnumsAreFoundNextToTheGameAndTheTests(string folder)
+    {
+      string source = WriteTestsReferencing(MissingAssembly);
+      string exePath = Path.Combine(configHome.CreateSubdirectory("game").FullName, "RimWorld");
+      File.WriteAllText(exePath, "");
+      File.Copy(typeof(TestOutcome).Assembly.Location,
+        Path.Combine(configHome.FullName, folder, $"{MissingAssembly}.dll"));
+
+      IEnumerable<string> names = Discover(source, new Logger(), exePath).Select(test => test.DisplayName);
+
+      Assert.Contains($"{EnumTest}(Failed)", names);
+    }
+
+    /// <returns>
+    /// The path of a copy of this assembly, whose references to the assembly of
+    /// <see cref="TestOutcome"/> name another one.
+    /// </returns>
+    private string WriteTestsReferencing(string assembly)
+    {
+      string name = typeof(TestOutcome).Assembly.GetName().Name;
+      string contents = Encoding.Latin1.GetString(File.ReadAllBytes(typeof(SampleFixture).Assembly.Location));
+      // An attribute's enum has its assembly's full name, and the assembly's list of references only the short one
+      foreach (string end in new[] { ", Version", "\0" })
+      {
+        Assert.Contains(name + end, contents);
+        contents = contents.Replace(name + end, assembly + end);
+      }
+      string source = Path.Combine(configHome.CreateSubdirectory("tests").FullName, "Tests.dll");
+      File.WriteAllBytes(source, Encoding.Latin1.GetBytes(contents));
+      return source;
     }
 
     private static List<TestCase> Discover()
@@ -96,11 +170,11 @@ namespace DevTools.TestAdapter.Tests
       return Discover(typeof(SampleFixture).Assembly.Location, new Logger());
     }
 
-    private static List<TestCase> Discover(string source, Logger logger)
+    private static List<TestCase> Discover(string source, Logger logger, string exePath = null)
     {
       Sink sink = new();
       ITestDiscoverer discoverer = new TestDiscoverer();
-      discoverer.DiscoverTests([source], new Context(), logger, sink);
+      discoverer.DiscoverTests([source], new Context(exePath ?? StandInGame.ExePath), logger, sink);
       return sink.Tests;
     }
 
@@ -187,7 +261,122 @@ namespace DevTools.TestAdapter.Tests
       public void SeveralParameters([Parameters(1)] int first, [Parameters(2)] int second)
       {
       }
+
+      [Test]
+      public void SourceParameter([ParametersSource("Numbers")] int number)
+      {
+      }
+
+      [Test]
+      public void DefsParameter([DefsSource] object def)
+      {
+      }
     }
+
+    // The public constructor keeps only its being abstract from making it a fixture.
+    [TestFixture]
+    private abstract class BaseFixture
+    {
+      public BaseFixture()
+      {
+      }
+
+      [Test]
+      protected void Inherited()
+      {
+      }
+
+      [Test]
+      public virtual void Overridden()
+      {
+      }
+
+      [Test]
+      public abstract void Abstract();
+
+      [Test]
+      public virtual void Parameter([Parameters(1)] int number)
+      {
+      }
+
+      [TestCase(1)]
+      public virtual void Case(int number)
+      {
+      }
+
+      [Test]
+      public static void Static()
+      {
+      }
+
+      [Test]
+      private void Private()
+      {
+      }
+    }
+
+    private sealed class DerivedFixture : BaseFixture
+    {
+      [Test]
+      public override void Overridden()
+      {
+      }
+
+      public override void Abstract()
+      {
+      }
+
+      public override void Parameter(int number)
+      {
+      }
+
+      [TestCase(2)]
+      public override void Case(int number)
+      {
+      }
+    }
+
+    private abstract class GenericBase<T>
+    {
+      [Test]
+      public void GenericInherited()
+      {
+      }
+
+      [TestCase(1)]
+      public virtual void Generic(T value)
+      {
+      }
+    }
+
+    [TestFixture]
+    private sealed class FixtureWithGenericBase : GenericBase<int>
+    {
+      public override void Generic(int value)
+      {
+      }
+    }
+
+    [TestFixture]
+    private sealed class FixtureWithForeignBase : TestObject
+    {
+      [Test]
+      public void Plain()
+      {
+      }
+    }
+
+    [Disabled]
+    private abstract class DisabledBase
+    {
+      [Test]
+      public void Inherited()
+      {
+      }
+    }
+
+    [TestFixture]
+    private sealed class FixtureWithDisabledBase : DisabledBase;
 
 #pragma warning disable CS9113 // The fixtures are never created
     [TestFixture]
@@ -263,7 +452,7 @@ namespace DevTools.TestAdapter.Tests
       }
     }
 
-    private sealed class Context : IDiscoveryContext, IRunSettings
+    private sealed class Context(string exePath) : IDiscoveryContext, IRunSettings
     {
       public IRunSettings RunSettings => this;
 
@@ -271,7 +460,7 @@ namespace DevTools.TestAdapter.Tests
         <RunSettings>
           <TestRunParameters>
             <Parameter name="DevTools.PackageId" value="author.mod" />
-            <Parameter name="DevTools.RimWorldExePath" value="{StandInGame.ExePath}" />
+            <Parameter name="DevTools.RimWorldExePath" value="{exePath}" />
             <Parameter name="DevTools.AutoRecacheOnBuild" value="false" />
           </TestRunParameters>
         </RunSettings>
@@ -292,6 +481,8 @@ namespace DevTools.Testing
 
   internal sealed class TestAttribute : Attribute;
 
+  internal sealed class DisabledAttribute : Attribute;
+
   [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
   internal sealed class TestCaseAttribute(params object[] args) : Attribute
   {
@@ -308,5 +499,11 @@ namespace DevTools.Testing
   internal sealed class ParametersSourceAttribute(string name) : Attribute
   {
     public string Name { get; } = name;
+  }
+
+  [AttributeUsage(AttributeTargets.Parameter)]
+  internal sealed class DefsSourceAttribute(params string[] packageIds) : Attribute
+  {
+    public string[] OnlyFromMods { get; } = packageIds;
   }
 }

@@ -21,6 +21,9 @@ internal class TestGenerator(ITestFixture fixture, MethodInfo methodInfo, Method
       yield break;
     }
     List<object[]> args = TestExtensions.ExtractParameters(methodInfo);
+    if (args == null)
+      yield break;
+
     if (args.Count == 0)
     {
       TestFunction function = new(fixture, methodInfo, methodType);

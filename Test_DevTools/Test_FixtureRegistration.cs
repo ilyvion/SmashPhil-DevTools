@@ -1,13 +1,17 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 using DevTools.Testing;
 using UnityEngine.Assertions;
+using Verse;
 
 namespace DevTools.Tests;
 
 [TestFixture(TestType.MainMenu)]
 internal class Test_FixtureRegistration
 {
+  private const string NullArgumentsLogged = "^Unable to register .*argument array.* is null";
+
   [Test]
   private void ArgumentsWithTheSameTextEachGetAFixture()
   {
@@ -34,6 +38,38 @@ internal class Test_FixtureRegistration
     Assert.AreEqual(typeof(OuterB.SameName), fixtures[1].Type);
   }
 
+  [Test, ErrorsAllowed(NullArgumentsLogged)]
+  private void TestWithNullForItsParametersIsLeftOutAlone()
+  {
+    TestFixture fixture = new(new AssemblyModule(GetType().Assembly), typeof(NullForAMethod), TestType.MainMenu);
+    fixture.AddFromType(typeof(NullForAMethod));
+
+    string[] names = fixture.TestFunctions.Select(function => function.Name).OrderBy(name => name).ToArray();
+    Assert.AreEqual($"{nameof(NullForAMethod.After)},{nameof(NullForAMethod.Before)}", string.Join(",", names));
+    NullForAMethod instance = new();
+    Assert.IsTrue(((ITestFixture)fixture).SetUp(instance));
+    Assert.IsTrue(instance.isSetUp);
+    AssertLogged($"{nameof(NullForAMethod)}.{nameof(NullForAMethod.NullArguments)}");
+  }
+
+  [Test, ErrorsAllowed(NullArgumentsLogged)]
+  private void FixtureWithNullForItsParametersIsNotCreated()
+  {
+    Type type = typeof(NullForTheConstructor);
+    TestFixture[] fixtures = TestExtensions.CreateAllFixtures(
+      () => new TestFixture(new AssemblyModule(type.Assembly), type, TestType.MainMenu), type,
+      type.GetConstructors()[0]).ToArray();
+
+    Assert.AreEqual(0, fixtures.Length);
+    AssertLogged($"{nameof(NullForTheConstructor)}..ctor");
+  }
+
+  private static void AssertLogged(string method)
+  {
+    Assert.IsTrue(Log.Messages.Any(message => message.text.Contains(method) &&
+      Regex.IsMatch(message.text, NullArgumentsLogged)));
+  }
+
   private static ITestFixture[] Register(params Type[] types)
   {
     TestFixtureManager manager = new();
@@ -43,6 +79,42 @@ internal class Test_FixtureRegistration
     }
     return manager.TestFixtures.ToArray();
   }
+
+  // The classes with [Parameters(null)] have no [TestFixture], so that the game doesn't log their errors at startup.
+#pragma warning disable DT0008
+  private class NullForAMethod
+  {
+    public bool isSetUp;
+
+    [Test]
+    public void Before()
+    {
+    }
+
+    [Test]
+    public void NullArguments([Parameters(null)] string text)
+    {
+    }
+
+    [SetUp]
+    public void SetUp()
+    {
+      isSetUp = true;
+    }
+
+    [Test]
+    public void After()
+    {
+    }
+  }
+
+  private class NullForTheConstructor
+  {
+    public NullForTheConstructor([Parameters(null)] string text)
+    {
+    }
+  }
+#pragma warning restore DT0008
 
   private sealed class PlainValue;
 

@@ -136,9 +136,18 @@ public sealed class TestRunner
     using Test.SessionScope session = new(testManager);
     using TestEnabler enabler = new(this);
 
-    // Running unit tests from command line will jump into this coroutine before Root.Start has a 
-    // chance to run. Skip 1 frame so all Root fields have a chance to initialize.
-    yield return null;
+    // Running unit tests from command line will jump into this coroutine before Root.Start has a
+    // chance to run. Wait until the queued long events (e.g. InitializingInterface, which creates
+    // Root.uiRoot) have run, since a yield may resume within the same frame on RimWorld 1.7.
+    do
+    {
+      yield return null;
+    } while (LongEventHandler.AnyEventNowOrWaiting);
+
+    // A run started from the Test Explorer can start inside a game, which no fixture may use.
+    yield return LoadMainMenu();
+    if (Verse.Current.ProgramState != ProgramState.Entry)
+      throw new InvalidOperationException("Unable to leave the loaded game for the main menu. Player.log has the reason.");
 
     uint seed = config.Seed ?? (uint)Rand.Int;
     using RandBlockPersistent randBlock = new(seed);
@@ -205,6 +214,11 @@ public sealed class TestRunner
           {
             yield return GuardedRoutine.Run(ChangeSceneRoutine(currentTestType, fixture, fxtSettings),
               onSceneChangeException);
+            // LoadMainMenu doesn't pass on the exception that kept it from leaving the game.
+            if (currentTestType != TestType.Playing && Verse.Current.ProgramState != ProgramState.Entry)
+            {
+              sceneChangeFailed = true;
+            }
           }
         }
 
@@ -247,23 +261,32 @@ public sealed class TestRunner
             continue;
           }
 
+          // What the scene change and the set-up logged belongs to the fixture, not to its first test.
+          fxWatcher.Verify();
+          // A failed test replaces the failure details of its fixture, so the fixture's own are put back after the tests.
+          Test.ResultSnapshot fixtureFailure = Test.Current.Status is Status.Failed ? new(Test.Current) : null;
+
           foreach (ITestFunction function in functions)
           {
-            if (ShouldStop(function))
+            // The fixture can have failed before its first test.
+            if (ShouldStop(fixture) || ShouldStop(function))
               break;
 
             Assert.IsFalse(function.MissingRequiredMods());
             int testRetries = function.MetaData.Get<ushort>(MetaDataName.RetryTest);
             int maxRetries = Mathf.Max(testRetries, config.RetryAttempts);
             int attempts = 0;
+            Test.ResultSnapshot resultsBeforeTest = new(Test.GetEntry(function));
             do
             {
-              using Test.Scope fns = new(function);
-              using LogWatcher fnWatcher = new(testManager.Config, function, fixture);
               if (++attempts > 1)
               {
                 DevLog.WriteVerbose("Retrying...");
+                // Only the last attempt counts, for the test as well as for the groups it belongs to.
+                resultsBeforeTest.Restore();
               }
+              using Test.Scope fns = new(function);
+              using LogWatcher fnWatcher = new(testManager.Config, function, fixture);
               try
               {
                 if (!fixture.SetUp(instance))
@@ -296,6 +319,8 @@ public sealed class TestRunner
             if (ShouldStop(function))
               break;
           }
+          fixtureFailure?.Restore();
+
           if (!fixture.OneTimeTearDown(instance))
           {
             Test.Fail($"Failed to tear down {fixture.Name}!");
@@ -530,20 +555,58 @@ public sealed class TestRunner
 
   private IEnumerator WaitTillLoaded(ProgramState programState)
   {
-    state = TransitionState.Transitioning;
+    // Generating a map can fail before the wait for it begins.
+    if (state != TransitionState.Failed)
+      state = TransitionState.Transitioning;
     try
     {
-      while (Verse.Current.ProgramState != programState || LongEventHandler.AnyEventNowOrWaiting)
+      while (state != TransitionState.Failed &&
+        (Verse.Current.ProgramState != programState || LongEventHandler.AnyEventNowOrWaiting))
       {
-        if (state == TransitionState.Failed)
-          yield break;
+        // The game goes back to the main menu by itself when it can't generate a map or load a save.
+        if (programState == ProgramState.Playing && GenScene.InEntryScene && !LongEventHandler.AnyEventNowOrWaiting)
+          state = TransitionState.Failed;
+        else
+          yield return null;
+      }
 
-        yield return null;
+      if (state == TransitionState.Failed)
+      {
+        // A failed event still loads its scene, which would otherwise replace the main menu.
+        while (LongEventHandler.AnyEventNowOrWaiting)
+          yield return null;
+
+        if (Verse.Current.Game != null)
+        {
+          GenScene.GoToMainMenu();
+          while (LongEventHandler.AnyEventNowOrWaiting)
+            yield return null;
+        }
+        CloseGameErrorWindows();
+        throw new InvalidOperationException("Unable to generate or load the game. Player.log has the reason.");
       }
     }
     finally
     {
       state = TransitionState.Idle;
+    }
+  }
+
+  /// <summary>
+  /// Closes the windows that <see cref="GameAndMapInitExceptionHandlers"/> requests when the game can't generate a map
+  /// or load a save, which would otherwise be open in the next fixture.
+  /// </summary>
+  private static void CloseGameErrorWindows()
+  {
+    // Opens the windows that are still only requested, so that they can be told apart by their titles.
+    DelayedErrorWindowRequest.DelayedErrorWindowRequestOnGUI();
+
+    string generatingTitle = "ErrorWhileGeneratingMapTitle".Translate();
+    string loadingTitle = "ErrorWhileLoadingMapTitle".Translate();
+    foreach (Dialog_MessageBox window in Find.WindowStack.Windows.OfType<Dialog_MessageBox>().ToList())
+    {
+      if (window.title == generatingTitle || window.title == loadingTitle)
+        Find.WindowStack.TryRemove(window, doCloseSound: false);
     }
   }
 

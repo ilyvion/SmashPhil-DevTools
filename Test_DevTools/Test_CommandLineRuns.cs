@@ -55,8 +55,21 @@ internal class Test_CommandLineRuns
   [Test]
   private void PlanGivenTwiceIsFound()
   {
-    Expect.AreEqual("One", RepeatedPlan("--test-plan", "One", "--test-plan", "Two", "-p", "One"));
-    Expect.AreEqual("one", RepeatedPlan("--test-plan", "One", "--test-plan", "one", "--where", "A"));
+    Expect.AreEqual("Test plan One is given more than once.",
+      RepeatedPlan("--test-plan", "One", "--test-plan", "Two", "-p", "One"));
+    Expect.AreEqual("Test plan one is given more than once.",
+      RepeatedPlan("--test-plan", "One", "--test-plan", "one", "--where", "A"));
+  }
+
+  [Test]
+  private void PlansWithTheSameChildLogsAreFound()
+  {
+    Expect.AreEqual(
+      "Test plans My plan and My_plan can't run in the same launch, since their child logs have the same name.",
+      RepeatedPlan("--test-plan", "My plan", "--test-plan", "Two", "--test-plan", "My_plan"));
+    Expect.AreEqual(
+      "Test plans My plan and my/plan can't run in the same launch, since their child logs have the same name.",
+      RepeatedPlan("--test-plan", "My plan", "--test-plan", "my/plan"));
   }
 
   [Test]

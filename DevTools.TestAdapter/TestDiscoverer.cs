@@ -105,9 +105,11 @@ public sealed class TestDiscoverer : ITestDiscoverer
         string typeName = type.FullName.Replace('/', '+');
         foreach (string name in AddTestsFrom(method))
         {
-          TestCase testCase = new($"{typeName}.{name}", new Uri(AdapterInfo.ExecutorUri), path)
+          string fullName = $"{typeName}.{name}";
+          TestCase testCase = new(fullName, new Uri(AdapterInfo.ExecutorUri), path)
           {
-            DisplayName = name
+            // The game selects tests by their full name
+            DisplayName = fullName
           };
           discoverySink.SendTestCase(testCase);
         }
@@ -171,8 +173,9 @@ public sealed class TestDiscoverer : ITestDiscoverer
           continue;
 
         var args = (CustomAttributeArgument[])attribute.ConstructorArguments[0].Value;
-        string argString = args == null ? "null" : string.Join(", ", args.Select(FormatArgument));
-        yield return $"{method.Name}({argString})";
+        // Same format as the game's test names
+        string argString = args == null ? "null" : string.Join(",", args.Select(FormatArgument));
+        yield return args is { Length: 0 } ? method.Name : $"{method.Name}({argString})";
       }
     }
   }
@@ -219,9 +222,6 @@ public sealed class TestDiscoverer : ITestDiscoverer
 
     if (value is CustomAttributeArgument[] array)
       return "[" + string.Join(", ", array.Select(FormatArgument)) + "]";
-
-    if (value is string text)
-      return "\"" + text.Replace("\\", @"\\").Replace("\"", "\\\"") + "\"";
 
     return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "null";
   }

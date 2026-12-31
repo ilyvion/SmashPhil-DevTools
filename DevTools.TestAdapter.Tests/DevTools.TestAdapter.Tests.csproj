@@ -14,15 +14,14 @@
 
   <ItemGroup>
     <!-- Compiled in, because dotnet test would load DevTools.TestAdapter.dll as the adapter for these tests -->
-    <Compile Include="..\DevTools.TestAdapter\TestSession.cs" Link="Adapter\TestSession.cs" />
-    <Compile Include="..\DevTools.TestAdapter\RunSettings.cs" Link="Adapter\RunSettings.cs" />
-    <Compile Include="..\DevTools.TestAdapter\AdapterInfo.cs" Link="Adapter\AdapterInfo.cs" />
+    <Compile Include="..\DevTools.TestAdapter\*.cs" LinkBase="Adapter" />
     <Compile Include="..\DevTools.TestAdapter\Generated\*.cs" LinkBase="Adapter\Generated" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.10.1" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>

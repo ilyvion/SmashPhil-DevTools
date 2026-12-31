@@ -5,10 +5,11 @@
     <AssemblyName>Test_DevTools</AssemblyName>
     <OutDir>$(ModDir)\1.7\Assemblies\</OutDir>
     <UseRimWorldRefs>true</UseRimWorldRefs>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Lib.Harmony.Ref" Version="2.4.3" />
+    <PackageReference Include="Lib.Harmony" Version="[3.0.0-rc.13]" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
 
     <Reference Include="DevTools">

@@ -20,6 +20,7 @@ internal class TestPlanFixture : TestFixture
     TestProcess testProcess = (TestProcess)base.CreateInstance();
     testProcess.mod = PlanModule.Mod;
     testProcess.job = job;
+    testProcess.planName = PlanModule.Name;
     return testProcess;
   }
 }

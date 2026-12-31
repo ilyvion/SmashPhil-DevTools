@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
-using UnityEngine;
 using Verse;
 
 namespace DevTools.Testing;
@@ -82,14 +80,6 @@ internal class SmokeTestManager : IDevToolWithMenu, ITestManager
 
   void ITestManager.OnTestRunnerEnd()
   {
-    if (DevHarmony.Args is { exitOnFinish: true })
-    {
-      bool anyFailed = TestFixtures.Any(group => group.Status == Status.Failed);
-      DevLog.Write($"Test runner finished. Result: {(anyFailed ? "Failed" : "Passed")}");
-      Application.Quit(anyFailed ? 1 : 0);
-      return;
-    }
-    OpenMenu();
   }
 
   public void RunAll()

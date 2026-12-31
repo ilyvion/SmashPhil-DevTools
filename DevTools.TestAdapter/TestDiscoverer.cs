@@ -182,7 +182,7 @@ public sealed class TestDiscoverer : ITestDiscoverer
 
         if (GetArguments(attribute, method, logger) is { } args)
         {
-          yield return method.Name + FormatArguments(args);
+          yield return method.Name + JoinArguments(args);
         }
       }
     }
@@ -212,21 +212,23 @@ public sealed class TestDiscoverer : ITestDiscoverer
         GetArguments(attribute, method, logger) is not { } args)
       return [];
 
-    return args.Length == 0 ? [""] : args.Select(arg => FormatArguments([arg]));
+    return args.Length == 0 ? [""] : args.Select(arg => JoinArguments([arg]));
   }
 
-  /// <returns>The values of an attribute's params array, or null if it is null or can't be read.</returns>
-  private static CustomAttributeArgument[] GetArguments(CustomAttribute attribute, MethodDefinition method,
+  /// <returns>
+  /// The formatted values of an attribute's params array, or null if it is null or can't be read.
+  /// </returns>
+  private static string[] GetArguments(CustomAttribute attribute, MethodDefinition method,
     IMessageLogger logger)
   {
     try
     {
       if (attribute.ConstructorArguments is { Count: > 0 } arguments)
-        return (CustomAttributeArgument[])arguments[0].Value;
+        return ((CustomAttributeArgument[])arguments[0].Value)?.Select(FormatArgument).ToArray();
     }
-    catch (AssemblyResolutionException)
+    catch (Exception ex) when (ex is AssemblyResolutionException or ResolutionException)
     {
-      // Reading an enum takes its definition, whose assembly doesn't have to be next to the tests
+      // Enums and open generic types take their definition, whose assembly doesn't have to be next to the tests
     }
     logger.SendMessage(TestMessageLevel.Warning,
       $"Tests of {ReflectionName(method.DeclaringType)}.{method.Name} are not listed, because the type of an argument " +
@@ -330,9 +332,9 @@ public sealed class TestDiscoverer : ITestDiscoverer
     }
   }
 
-  private static string FormatArguments(CustomAttributeArgument[] arguments)
+  private static string JoinArguments(string[] arguments)
   {
-    return arguments.Length == 0 ? "" : $"({string.Join(",", arguments.Select(FormatArgument))})";
+    return arguments.Length == 0 ? "" : $"({string.Join(",", arguments)})";
   }
 
   /// <summary>
@@ -347,10 +349,10 @@ public sealed class TestDiscoverer : ITestDiscoverer
       return FormatArgument(boxed);
 
     if (value is CustomAttributeArgument[])
-      return ReflectionName(argument.Type);
+      return FormatType(argument.Type);
 
     if (value is TypeReference type)
-      return ReflectionName(type);
+      return FormatType(type);
 
     // Cecil gives an enum's value as a number
     if (value is ValueType && !argument.Type.IsPrimitive)
@@ -378,6 +380,28 @@ public sealed class TestDiscoverer : ITestDiscoverer
         new CustomAttributeBuilder(typeof(FlagsAttribute).GetConstructor(Type.EmptyTypes)!, []));
     }
     return Enum.ToObject(builder.CreateType(), value).ToString();
+  }
+
+  /// <summary>
+  /// Formats a type as reflection's ToString does, with its type arguments or, without any, its type parameters.
+  /// </summary>
+  private static string FormatType(TypeReference type)
+  {
+    switch (type)
+    {
+      case ArrayType array:
+        return $"{FormatType(array.ElementType)}[{new string(',', array.Rank - 1)}]";
+      case GenericInstanceType generic:
+        IEnumerable<string> arguments = generic.GenericArguments.Select(FormatType);
+        return $"{ReflectionName(generic.ElementType)}[{string.Join(",", arguments)}]";
+    }
+
+    string name = ReflectionName(type);
+    if (type is TypeSpecification || !name.Contains('`'))
+      return name;
+
+    TypeDefinition definition = type.Resolve() ?? throw new ResolutionException(type);
+    return $"{name}[{string.Join(",", definition.GenericParameters.Select(parameter => parameter.Name))}]";
   }
 
   private static string ReflectionName(TypeReference type)

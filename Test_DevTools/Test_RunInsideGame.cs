@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using DevTools.Testing;
 using HarmonyLib;
+using RimWorld.Planet;
 using Verse;
 
 namespace DevTools.Tests;
@@ -149,6 +150,136 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     }
   }
 
+  [TestFixture(TestType.MainMenu)]
+  [TestDescription("A fixture that doesn't get its game fails without running its tests, and the next one gets a scene of its own.")]
+  internal class Test_GameFails(
+    [Parameters(TestType.MainMenu, TestType.Playing, TestType.PostGameExit)] TestType fixtureType)
+  {
+    private const string Reason = "Generating or loading the game fails once on purpose";
+
+    private const string GenerationFailed = "^An error occurred while generating a new map";
+
+    private static bool hasThrown;
+
+    [Test, ErrorsAllowed(Reason, GenerationFailed)]
+    private IEnumerator WorldGenerationThrows()
+    {
+      return OnlyTheNextFixtureRuns(AccessTools.Method(typeof(WorldGenerator), nameof(WorldGenerator.GenerateWorld)),
+        typeof(NeverGetsNewWorld));
+    }
+
+    // Runs while the game is already on its way to the scene that generates the map.
+    [Test, ErrorsAllowed(Reason, GenerationFailed)]
+    private IEnumerator PreparingTheMapGenerationThrows()
+    {
+      return OnlyTheNextFixtureRuns(AccessTools.Method(typeof(GameInitData), nameof(GameInitData.PrepForMapGen)),
+        typeof(NeverGetsNewWorld));
+    }
+
+    [Test, ErrorsAllowed(Reason, GenerationFailed)]
+    private IEnumerator MapGenerationThrows()
+    {
+      return OnlyTheNextFixtureRuns(AccessTools.Method(typeof(MapGenerator), nameof(MapGenerator.GenerateMap)),
+        typeof(NeverGetsNewWorld));
+    }
+
+    [Test, ErrorsAllowed(Reason)]
+    private IEnumerator LoadingTheSaveThrows()
+    {
+      return OnlyTheNextFixtureRuns(
+        AccessTools.Method(typeof(SavedGameLoaderNow), nameof(SavedGameLoaderNow.LoadGameFromSaveFileNow)),
+        typeof(NeverGetsSave));
+    }
+
+    private IEnumerator OnlyTheNextFixtureRuns(MethodInfo throwing, Type failing)
+    {
+      RecordsGame.HasRun = false;
+      NeverGetsGame.HasRun = false;
+      hasThrown = false;
+
+      using (new ScopedMethodHook(throwing, prefix: new HarmonyMethod(typeof(Test_GameFails), nameof(ThrowOnce))))
+      {
+        yield return RunInner(fixtureType, failing, typeof(RecordsGame));
+      }
+
+      Expect.IsTrue(hasThrown, "The second run has tried to get the game");
+      Expect.IsFalse(NeverGetsGame.HasRun, "The fixture that didn't get its game has run");
+      Expect.IsTrue(RecordsGame.HasRun, "The next fixture has run");
+      bool playing = fixtureType == TestType.Playing;
+      Expect.AreEqual(playing ? ProgramState.Playing : ProgramState.Entry, RecordsGame.State);
+      Expect.AreEqual(playing, RecordsGame.Game != null);
+      RecordsGame.Game = null;
+    }
+
+    private static void ThrowOnce()
+    {
+      if (hasThrown)
+        return;
+      hasThrown = true;
+      throw new InvalidOperationException(Reason);
+    }
+
+    [TestFixture(TestType.MainMenu)]
+    [TestDescription("A fixture that doesn't get its new map in the loaded game fails without running its tests.")]
+    internal class Test_NewMapFails
+    {
+      [Test, ErrorsAllowed(Reason, GenerationFailed)]
+      private IEnumerator OnlyTheOtherFixturesRun()
+      {
+        RecordsGame.HasRun = false;
+        NeverGetsGame.HasRun = false;
+        // The first fixture, which gets the game, comes before the exception.
+        hasThrown = true;
+
+        using (new ScopedMethodHook(AccessTools.Method(typeof(MapGenerator), nameof(MapGenerator.GenerateMap)),
+          prefix: new HarmonyMethod(typeof(Test_GameFails), nameof(ThrowOnce))))
+        {
+          yield return RunInner(TestType.Playing, typeof(MakesNextMapFail), typeof(NeverGetsNewMap),
+            typeof(RecordsGameOnNewMap));
+        }
+
+        Expect.IsTrue(hasThrown, "The second run has tried to generate the map");
+        Expect.IsFalse(NeverGetsGame.HasRun, "The fixture that didn't get its map has run");
+        Expect.IsTrue(RecordsGame.HasRun, "The next fixture has run");
+        Expect.AreEqual(ProgramState.Playing, RecordsGame.State);
+        RecordsGame.Game = null;
+      }
+    }
+
+    private class MakesNextMapFail
+    {
+      [Test]
+      private void Arm()
+      {
+        hasThrown = false;
+      }
+    }
+
+    private class NeverGetsGame
+    {
+      public static bool HasRun { get; set; }
+
+      [Test]
+      protected void Record()
+      {
+        HasRun = true;
+      }
+    }
+
+    private class NeverGetsNewWorld : NeverGetsGame, IWorldGeneration
+    {
+      WorldGenerationSettings IWorldGeneration.WorldGenerationSettings { get; } = new();
+    }
+
+    private class NeverGetsNewMap : NeverGetsGame, IMapGeneration
+    {
+      MapGenerationSettings IMapGeneration.MapGenerationSettings => MapGenerationSettings.Default;
+    }
+
+    [LoadSave("DevTools_NeverLoaded")]
+    private class NeverGetsSave : NeverGetsGame;
+  }
+
   private static IEnumerator RunInner(Type type, TestType testType)
   {
     return RunInner(testType, type);
@@ -159,6 +290,7 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     ITestFixture[] fixtures = Array.ConvertAll(types, ITestFixture (type) =>
     {
       TestFixture fixture = new(Test.Current.TestCase.Module, type, testType) { Args = [] };
+      fixture.MetaData.Load(type);
       fixture.AddFromType(type);
       return fixture;
     });

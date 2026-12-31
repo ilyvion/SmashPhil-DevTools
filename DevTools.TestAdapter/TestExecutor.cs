@@ -27,10 +27,7 @@ internal sealed class TestExecutor : ITestExecutor2
       return;
 
     if (runContext == null)
-    {
-      Console.Error.WriteLine("Cannot launch tests without RunContext.");
-      return;
-    }
+      throw new InvalidOperationException("Cannot launch tests without RunContext.");
 
     try
     {
@@ -53,10 +50,7 @@ internal sealed class TestExecutor : ITestExecutor2
       return;
 
     if (runContext == null)
-    {
-      Console.Error.WriteLine("Cannot launch tests without RunContext.");
-      return;
-    }
+      throw new InvalidOperationException("Cannot launch tests without RunContext.");
 
     try
     {

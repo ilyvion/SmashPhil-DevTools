@@ -24,6 +24,9 @@ namespace DevTools.TestAdapter.Tests
     private static readonly string EnumTest =
       $"{typeof(SampleFixture).FullName}.{nameof(SampleFixture.EnumFromAnotherAssembly)}";
 
+    private static readonly string GenericTest =
+      $"{typeof(SampleFixture).FullName}.{nameof(SampleFixture.GenericTypeFromAnotherAssembly)}";
+
     private readonly string configHomeBefore = Environment.GetEnvironmentVariable(ConfigHome);
     private readonly DirectoryInfo configHome = Directory.CreateTempSubdirectory();
 
@@ -78,6 +81,24 @@ namespace DevTools.TestAdapter.Tests
       Assert.Equal(arguments.Select(argument => $"{fixture.FullName}{argument}.Plain"), names);
     }
 
+    // The game writes a type as reflection does, which puts other brackets around type arguments than Cecil.
+    [Fact]
+    public void GenericTypesAreWrittenAsReflectionWritesThem()
+    {
+      Type[] types =
+      [
+        typeof(List<int>), typeof(Dictionary<string, List<Order>>), typeof(List<int>[]), typeof(List<int[,]>),
+        typeof(Generic<int>.Nested<string>), typeof(List<>), typeof(Dictionary<,>), typeof(Generic<>.Nested<>),
+        typeof(Generic<>.Plain)
+      ];
+      string prefix = $"{typeof(SampleFixture).FullName}.{nameof(SampleFixture.GenericTypes)}(";
+
+      IEnumerable<string> names = Discover().Select(test => test.DisplayName)
+        .Where(name => name.StartsWith(prefix, StringComparison.Ordinal));
+
+      Assert.Equal(types.Select(type => $"{prefix}{type})"), names);
+    }
+
     // The game takes the tests and attributes that a type inherits, but no private or static methods.
     [Theory]
     [InlineData(typeof(BaseFixture))]
@@ -105,17 +126,22 @@ namespace DevTools.TestAdapter.Tests
       Assert.Single(logger.Warnings, warning => warning.Contains($"{fixture.FullName}.{method} "));
     }
 
-    // An enum's names and size are in its assembly, which can be the game's or a mod's and not be next to the tests.
+    // An enum's names and size, and the names of a generic type's parameters, are in its assembly, which can be the
+    // game's or a mod's and not be next to the tests.
     [Fact]
-    public void OnlyTestsWithAnEnumFromAMissingAssemblyAreLeftOut()
+    public void OnlyTestsThatNeedAMissingAssemblyAreLeftOut()
     {
       string source = WriteTestsReferencing(MissingAssembly);
       Logger logger = new();
 
       List<string> names = Discover(source, logger).Select(test => test.DisplayName).ToList();
 
-      Assert.Equal(Discover().Select(test => test.DisplayName).Where(name => name != $"{EnumTest}(Failed)"), names);
+      Assert.Equal(
+        Discover().Select(test => test.DisplayName)
+          .Where(name => name != $"{EnumTest}(Failed)" && name != $"{GenericTest}({typeof(LazyPropertyValue<>)})"),
+        names);
       Assert.Single(logger.Warnings, warning => warning.Contains(EnumTest));
+      Assert.Single(logger.Warnings, warning => warning.Contains(GenericTest));
     }
 
     [Fact]
@@ -192,6 +218,13 @@ namespace DevTools.TestAdapter.Tests
       Blue = 2
     }
 
+    private sealed class Generic<TOuter>
+    {
+      public sealed class Nested<TInner>;
+
+      public sealed class Plain;
+    }
+
     [TestFixture]
     private sealed class SampleFixture
     {
@@ -249,6 +282,18 @@ namespace DevTools.TestAdapter.Tests
 
       [TestCase(typeof(Order))]
       public void TypeCase(Type type)
+      {
+      }
+
+      [Test]
+      public void GenericTypes([Parameters(typeof(List<int>), typeof(Dictionary<string, List<Order>>),
+        typeof(List<int>[]), typeof(List<int[,]>), typeof(Generic<int>.Nested<string>), typeof(List<>),
+        typeof(Dictionary<,>), typeof(Generic<>.Nested<>), typeof(Generic<>.Plain))] Type type)
+      {
+      }
+
+      [TestCase(typeof(LazyPropertyValue<>))]
+      public void GenericTypeFromAnotherAssembly(Type type)
       {
       }
 

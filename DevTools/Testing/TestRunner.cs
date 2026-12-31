@@ -144,6 +144,9 @@ public sealed class TestRunner
       yield return null;
     } while (LongEventHandler.AnyEventNowOrWaiting);
 
+    // A run started from the Test Explorer can start inside a game, which no fixture may use.
+    yield return LoadMainMenu();
+
     uint seed = config.Seed ?? (uint)Rand.Int;
     using RandBlockPersistent randBlock = new(seed);
 

@@ -4,12 +4,15 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection.Emit;
 using System.Threading;
 using System.Xml.Linq;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Logging;
 using Mono.Cecil;
+using AssemblyName = System.Reflection.AssemblyName;
+using TypeAttributes = System.Reflection.TypeAttributes;
 
 namespace DevTools.TestAdapter;
 
@@ -39,7 +42,7 @@ public sealed class TestDiscoverer : ITestDiscoverer
       else
       {
         using var assemblyDef = AssemblyDefinition.ReadAssembly(source);
-        LoadFromDefinitions(source, assemblyDef, discoverySink);
+        LoadFromDefinitions(source, assemblyDef, logger, discoverySink);
       }
     }
   }
@@ -92,26 +95,33 @@ public sealed class TestDiscoverer : ITestDiscoverer
     return isStale;
   }
 
-  private static void LoadFromDefinitions(string path, AssemblyDefinition def, ITestCaseDiscoverySink discoverySink)
+  private static void LoadFromDefinitions(string path, AssemblyDefinition def, IMessageLogger logger,
+    ITestCaseDiscoverySink discoverySink)
   {
     foreach (TypeDefinition type in GetTypes(def.MainModule.Types))
     {
       if (!type.IsClass || !HasAttribute(type, DevToolTypes.TestFixture))
         continue;
 
+      List<string> fixtureNames = GetFixtureNames(type, logger);
+      if (fixtureNames.Count == 0)
+        continue;
+
       foreach (MethodDefinition method in type.Methods)
       {
-        // Cecil uses "/" for nested types, reflection uses "+"
-        string typeName = type.FullName.Replace('/', '+');
-        foreach (string name in AddTestsFrom(method))
+        List<string> names = AddTestsFrom(method, logger).ToList();
+        foreach (string fixtureName in fixtureNames)
         {
-          string fullName = $"{typeName}.{name}";
-          TestCase testCase = new(fullName, new Uri(AdapterInfo.ExecutorUri), path)
+          foreach (string name in names)
           {
-            // The game selects tests by their full name
-            DisplayName = fullName
-          };
-          discoverySink.SendTestCase(testCase);
+            string fullName = $"{fixtureName}.{name}";
+            TestCase testCase = new(fullName, new Uri(AdapterInfo.ExecutorUri), path)
+            {
+              // The game selects tests by their full name
+              DisplayName = fullName
+            };
+            discoverySink.SendTestCase(testCase);
+          }
         }
       }
     }
@@ -129,55 +139,83 @@ public sealed class TestDiscoverer : ITestDiscoverer
     }
   }
 
-  private static IEnumerable<string> AddTestsFrom(MethodDefinition method)
+  /// <returns>The names that the game gives the fixtures of a type, or none if it doesn't register the type.</returns>
+  private static List<string> GetFixtureNames(TypeDefinition type, IMessageLogger logger)
+  {
+    List<string> names = [];
+    List<MethodDefinition> constructors = type.Methods
+      .Where(method => method is { IsConstructor: true, IsStatic: false, IsPublic: true }).ToList();
+    if (constructors.Count != 1)
+      return names;
+
+    Dictionary<string, int> counts = [];
+    foreach (string arguments in GetParameterTexts(constructors[0], logger))
+    {
+      string name = ReflectionName(type) + arguments;
+      int count = counts[name] = counts.GetValueOrDefault(name) + 1;
+      names.Add(count > 1 ? $"{name}#{count}" : name);
+    }
+    return names;
+  }
+
+  private static IEnumerable<string> AddTestsFrom(MethodDefinition method, IMessageLogger logger)
   {
     if (HasAttribute(method, DevToolTypes.Test))
     {
-      foreach (string data in AddTest(method))
+      foreach (string arguments in GetParameterTexts(method, logger))
       {
-        yield return data;
+        yield return method.Name + arguments;
       }
     }
     else if (HasAttribute(method, DevToolTypes.TestCase))
     {
-      foreach (string data in AddTestCase(method))
+      foreach (CustomAttribute attribute in method.CustomAttributes)
       {
-        yield return data;
-      }
-    }
-    yield break;
-
-    static IEnumerable<string> AddTest(MethodDefinition method)
-    {
-      if (method.Parameters is not { Count: 1 })
-      {
-        yield return method.Name;
-      }
-      else if (HasAttribute(method.Parameters[0], DevToolTypes.Parameters))
-      {
-        CustomAttribute attribute = GetAttribute(method.Parameters[0], DevToolTypes.Parameters);
-        var args = (CustomAttributeArgument[])attribute.ConstructorArguments[0].Value;
-        foreach (var arg in args)
-        {
-          yield return $"{method.Name}({((CustomAttributeArgument)arg.Value).Value})";
-        }
-      }
-    }
-
-    static IEnumerable<string> AddTestCase(MethodDefinition method)
-    {
-      for (int i = 0; i < method.CustomAttributes.Count; i++)
-      {
-        CustomAttribute attribute = method.CustomAttributes[i];
         if (attribute.AttributeType.FullName != DevToolTypes.TestCase)
           continue;
 
-        var args = (CustomAttributeArgument[])attribute.ConstructorArguments[0].Value;
-        // Same format as the game's test names
-        string argString = args == null ? "null" : string.Join(",", args.Select(FormatArgument));
-        yield return args is { Length: 0 } ? method.Name : $"{method.Name}({argString})";
+        if (GetArguments(attribute, method, logger) is { } args)
+        {
+          yield return method.Name + FormatArguments(args);
+        }
       }
     }
+  }
+
+  /// <returns>
+  /// The argument part of the name of each test or fixture that the game creates from a method or constructor. None if
+  /// only the game knows the arguments.
+  /// </returns>
+  private static IEnumerable<string> GetParameterTexts(MethodDefinition method, IMessageLogger logger)
+  {
+    // The game passes no arguments when there are several parameters
+    if (method.Parameters is not { Count: 1 })
+      return [""];
+
+    if (GetAttribute(method.Parameters[0], DevToolTypes.Parameters) is not { } attribute ||
+        GetArguments(attribute, method, logger) is not { } args)
+      return [];
+
+    return args.Length == 0 ? [""] : args.Select(arg => FormatArguments([arg]));
+  }
+
+  /// <returns>The values of an attribute's params array, or null if it is null or can't be read.</returns>
+  private static CustomAttributeArgument[] GetArguments(CustomAttribute attribute, MethodDefinition method,
+    IMessageLogger logger)
+  {
+    try
+    {
+      if (attribute.ConstructorArguments is { Count: > 0 } arguments)
+        return (CustomAttributeArgument[])arguments[0].Value;
+    }
+    catch (AssemblyResolutionException)
+    {
+      // Reading an enum takes its definition, whose assembly doesn't have to be next to the tests
+    }
+    logger.SendMessage(TestMessageLevel.Warning,
+      $"Tests of {ReflectionName(method.DeclaringType)}.{method.Name} are not listed, because the type of an argument " +
+      $"in {attribute.AttributeType.Name} was not found.");
+    return null;
   }
 
   private static CustomAttribute GetAttribute(ICustomAttributeProvider member, string attribute)
@@ -212,6 +250,14 @@ public sealed class TestDiscoverer : ITestDiscoverer
     }
   }
 
+  private static string FormatArguments(CustomAttributeArgument[] arguments)
+  {
+    return arguments.Length == 0 ? "" : $"({string.Join(",", arguments.Select(FormatArgument))})";
+  }
+
+  /// <summary>
+  /// Formats an argument as the game does, with its ToString.
+  /// </summary>
   private static string FormatArgument(CustomAttributeArgument argument)
   {
     object value = argument.Value;
@@ -220,10 +266,44 @@ public sealed class TestDiscoverer : ITestDiscoverer
     if (value is CustomAttributeArgument boxed)
       return FormatArgument(boxed);
 
-    if (value is CustomAttributeArgument[] array)
-      return "[" + string.Join(", ", array.Select(FormatArgument)) + "]";
+    if (value is CustomAttributeArgument[])
+      return ReflectionName(argument.Type);
 
-    return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "null";
+    if (value is TypeReference type)
+      return ReflectionName(type);
+
+    // Cecil gives an enum's value as a number
+    if (value is ValueType && !argument.Type.IsPrimitive)
+      return FormatEnum(argument.Type.Resolve(), value);
+
+    return Convert.ToString(value, CultureInfo.InvariantCulture);
+  }
+
+  /// <summary>
+  /// Formats an enum's value with a copy of the enum, since its assembly can't be loaded without the game.
+  /// </summary>
+  private static string FormatEnum(TypeDefinition type, object value)
+  {
+    EnumBuilder builder = AssemblyBuilder
+      .DefineDynamicAssembly(new AssemblyName("Enums"), AssemblyBuilderAccess.RunAndCollect)
+      .DefineDynamicModule("Enums")
+      .DefineEnum(type.Name, TypeAttributes.Public, value.GetType());
+    foreach (FieldDefinition field in type.Fields.Where(field => field.HasConstant))
+    {
+      builder.DefineLiteral(field.Name, field.Constant);
+    }
+    if (type.CustomAttributes.Any(attr => attr.AttributeType.FullName == typeof(FlagsAttribute).FullName))
+    {
+      builder.SetCustomAttribute(
+        new CustomAttributeBuilder(typeof(FlagsAttribute).GetConstructor(Type.EmptyTypes)!, []));
+    }
+    return Enum.ToObject(builder.CreateType(), value).ToString();
+  }
+
+  private static string ReflectionName(TypeReference type)
+  {
+    // Cecil uses "/" for nested types, reflection uses "+"
+    return type.FullName.Replace('/', '+');
   }
 
   private static void QuickBootGame(RunSettings settings)

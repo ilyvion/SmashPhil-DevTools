@@ -158,8 +158,8 @@ def origin_problems():
         if name not in local:
             if name.removeprefix(PREFIX) not in retired:
                 problems.append(f"{name} is on origin but not here")
-        elif not is_ancestor(ref, name):
-            problems.append(f"origin's {name} has commits that the local one lacks")
+        elif git("rev-list", "--max-count=1", ref, "--not", "--branches"):
+            problems.append(f"origin's {name} has commits that are on no local branch")
     if run_git("rev-parse", "-q", "--verify", "origin/develop").returncode == 0:
         unknown = git("log", "--no-merges", "--format=%h %s", "origin/develop",
                       "--not", UPSTREAM, "--branches", "--tags").splitlines()

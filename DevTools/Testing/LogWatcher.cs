@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using JetBrains.Annotations;
 using UnityEngine;
@@ -55,6 +56,12 @@ internal class LogWatcher : IDisposable
     {
       LogCounts[type] = [];
     }
+    // Unity often hands over an empty trace; the handler runs synchronously on the logging thread,
+    // so the current stack still points at the source of the log.
+    if (stackTrace.NullOrEmpty())
+    {
+      stackTrace = new StackTrace(skipFrames: 1, fNeedFileInfo: true).ToString();
+    }
     LogCounts[type].Add(new LogEntry(msg, stackTrace));
   }
 
@@ -62,14 +69,25 @@ internal class LogWatcher : IDisposable
   {
     try
     {
-      VerifyLogs(LogType.Warning);
-      VerifyLogs(LogType.Error);
-      LogCounts.Clear();
+      Verify();
     }
     finally
     {
       Application.logMessageReceivedThreaded -= LogReceived;
     }
+  }
+
+  /// <summary>
+  /// Fails the current test or fixture if a log captured so far isn't allowed, then forgets those logs.
+  /// </summary>
+  public void Verify()
+  {
+    VerifyLogs(LogType.Warning);
+    VerifyLogs(LogType.Error);
+    // RimWorld 1.6 gives exceptions logged by Unity a type of their own.
+    VerifyLogs(LogType.Exception);
+    VerifyLogs(LogType.Assert);
+    LogCounts.Clear();
   }
 
   private void VerifyLogs(LogType logType)

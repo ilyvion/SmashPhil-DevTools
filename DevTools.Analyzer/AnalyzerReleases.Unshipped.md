@@ -14,3 +14,4 @@ DT0006 | Usage | Error | Test parameters require a source attribute
 DT0007 | Usage | Error | ParametersSource must identify a valid source
 DT0008 | Usage | Error | TestCase and Parameters argument arrays must not be null
 DT0009 | Usage | Error | Test methods must return void or IEnumerator
+DT0010 | Usage | Error | DefsSource must identify a valid filter

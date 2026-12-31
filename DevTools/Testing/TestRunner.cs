@@ -182,8 +182,14 @@ public sealed class TestRunner
       {
         using LogWatcher fxWatcher = new(testManager.Config, fixture);
 
-        object instance = fixture.CreateInstance();
-        FixtureGameSettings fxtSettings = new(instance);
+        if (!TryCreateInstance(fixture, out object instance, out FixtureGameSettings fxtSettings,
+          out Exception creationException))
+        {
+          Test.Fail(creationException);
+          SkipAll(fixture, functions);
+          goto FixtureFinished;
+        }
+
         // Scene change for test type
         bool hasSaveFile = !fixture.SaveFile.NullOrEmpty();
         bool needsRegen = fxtSettings.NeedsReload || restoreEnvironment;
@@ -218,13 +224,8 @@ public sealed class TestRunner
         if (sceneChangeFailed)
         {
           Test.Fail($"Unable to transition scene to {fixture.TestType}");
-          foreach (ITestFunction function in functions)
-          {
-            using Test.Scope fns = new(function);
-            Test.Current.Status = Status.Skipped;
-          }
-          Test.LogResults(fixture, functions);
-          continue;
+          SkipAll(fixture, functions);
+          goto FixtureFinished;
         }
 
         try
@@ -242,13 +243,15 @@ public sealed class TestRunner
           if (!RunPreTestActions(fixture))
           {
             Test.Fail($"Failed pre-test actions for {fixture.Name}!");
-            continue;
+            SkipAll(fixture, functions);
+            goto FixtureFinished;
           }
 
           if (!fixture.OneTimeSetUp(instance))
           {
             Test.Fail($"Failed to set up {fixture.Name}!");
-            continue;
+            SkipAll(fixture, functions);
+            goto FixtureFinished;
           }
 
           // What the scene change and the set-up logged belongs to the fixture, not to its first test.
@@ -313,7 +316,6 @@ public sealed class TestRunner
           if (!fixture.OneTimeTearDown(instance))
           {
             Test.Fail($"Failed to tear down {fixture.Name}!");
-            continue;
           }
         }
         finally
@@ -330,6 +332,14 @@ public sealed class TestRunner
             Test.Fail(ex);
           }
         }
+      }
+
+      // The fixture's failure is only complete here, outside its scope, once its last logs are verified.
+      FixtureFinished:
+      if (fixture.Status is Status.Failed && !functions.Any(function => function.Status is Status.Failed))
+      {
+        // No test result tells the test adapter that the run failed.
+        tcp?.SendResult(fixture);
       }
       Test.LogResults(fixture, functions);
       DevLog.Flush();
@@ -348,6 +358,20 @@ public sealed class TestRunner
     testManager.OnTestRunnerEnd();
     yield break;
 
+    // Skips the tests of a fixture that failed before any of them could run.
+    void SkipAll(ITestFixture fixture, List<ITestFunction> functions)
+    {
+      string reason = TcpBridge.FailureText(Test.GetEntry(fixture));
+      foreach (ITestFunction function in functions)
+      {
+        using (new Test.Scope(function))
+        {
+          Test.Current.Status = Status.Skipped;
+        }
+        tcp?.SendResult(function, reason);
+      }
+    }
+
     static void ResetAll(IEnumerable<(ITestFixture, List<ITestFunction>)> tests)
     {
       foreach ((_, List<ITestFunction> functions) in tests)
@@ -365,6 +389,29 @@ public sealed class TestRunner
           }
         }
       }
+    }
+  }
+
+  /// <summary>
+  /// Creates the instance that a fixture's tests run on, and reads its game settings.
+  /// </summary>
+  /// <returns>False if either threw <paramref name="exception"/>.</returns>
+  internal static bool TryCreateInstance(ITestFixture fixture, out object instance, out FixtureGameSettings settings,
+    out Exception exception)
+  {
+    try
+    {
+      instance = fixture.CreateInstance();
+      settings = new FixtureGameSettings(instance);
+      exception = null;
+      return true;
+    }
+    catch (Exception ex)
+    {
+      instance = null;
+      settings = default;
+      exception = ex;
+      return false;
     }
   }
 
@@ -725,7 +772,7 @@ public sealed class TestRunner
     }
   }
 
-  private readonly struct FixtureGameSettings
+  internal readonly struct FixtureGameSettings
   {
     public readonly WorldGenerationSettings worldGen;
     public readonly Scenario scenario;

@@ -25,20 +25,31 @@ internal class TcpBridge : IDisposable
     writer = new StreamWriter(client.GetStream()) { AutoFlush = true };
   }
 
-  public void SendResult(ITestFunction function)
+  /// <summary>
+  /// The label and message of a failure, of which either can be missing. Null if there is neither.
+  /// </summary>
+  public static string FailureText(ITestGroup group)
   {
-    ITestGroup group = Test.GetEntry(function);
+    string text = $"{group.FailLabel}{Environment.NewLine}{group.FailMessage}".Trim();
+    return text.Length > 0 ? text : null;
+  }
+
+  /// <param name="testCase">Finished or skipped test, or a fixture that failed outside its tests.</param>
+  /// <param name="message">Message to send instead of the test case's own failure text.</param>
+  public void SendResult(ITestCase testCase, string message = null)
+  {
+    ITestGroup group = Test.GetEntry(testCase);
     writer.WriteLine(JsonSerializer.Serialize(new TestMessage
     {
       SessionId = sessionId,
       MessageType = MessageType.TestResult,
-      Name = function.Name,
-      FullName = function.FullName,
-      Status = function.Status,
+      Name = testCase.Name,
+      FullName = testCase.FullName,
+      Status = testCase.Status,
       Duration = group.Duration.ElapsedMilliseconds,
-      Message = group.FailMessage,
+      Message = message ?? FailureText(group),
       StackTrace = group.StackTrace,
-      Source = function.Module.Source
+      Source = testCase.Module.Source
     }));
   }
 

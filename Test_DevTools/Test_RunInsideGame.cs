@@ -281,12 +281,67 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     private class NeverGetsSave : NeverGetsGame;
   }
 
+  [TestFixture(TestType.MainMenu)]
+  [TestDescription("A run that stops on failure leaves out the tests of a fixture that failed before them.")]
+  internal class Test_SetUpLogsError
+  {
+    private const string Reason = "The set-up logs an error on purpose";
+
+    [TestCase(true)]
+    [TestCase(false)]
+    [ErrorsAllowed(Reason)]
+    private IEnumerator TestsRunOnlyIfTheRunGoesOn(bool stopOnFailure)
+    {
+      RecordsGame.HasRun = false;
+      LogsErrorInSetUp.HasRun = false;
+      LogsErrorInSetUp.HasTornDown = false;
+
+      yield return RunInner(TestType.MainMenu, testCase => stopOnFailure && testCase.Status == Status.Failed,
+        typeof(LogsErrorInSetUp), typeof(RecordsGame));
+
+      Expect.AreEqual(!stopOnFailure, LogsErrorInSetUp.HasRun);
+      Expect.IsTrue(LogsErrorInSetUp.HasTornDown, "The failed fixture has been torn down");
+      Expect.AreEqual(!stopOnFailure, RecordsGame.HasRun);
+      RecordsGame.Game = null;
+    }
+
+    private class LogsErrorInSetUp
+    {
+      public static bool HasRun { get; set; }
+
+      public static bool HasTornDown { get; set; }
+
+      [OneTimeSetUp]
+      protected void LogError()
+      {
+        Log.Error(Reason);
+      }
+
+      [Test]
+      protected void Record()
+      {
+        HasRun = true;
+      }
+
+      [OneTimeTearDown]
+      protected void RecordTearDown()
+      {
+        HasTornDown = true;
+      }
+    }
+  }
+
   private static IEnumerator RunInner(Type type, TestType testType)
   {
     return RunInner(testType, type);
   }
 
   private static IEnumerator RunInner(TestType testType, params Type[] types)
+  {
+    return RunInner(testType, static _ => false, types);
+  }
+
+  private static IEnumerator RunInner(TestType testType, StopOnTest stopCondition, params Type[] types)
   {
     ITestFixture[] fixtures = Array.ConvertAll(types, ITestFixture (type) =>
     {
@@ -307,7 +362,9 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
         field.SetValue(null, null);
       }
       Test.Discover(manager);
-      new TestRunner(manager).Run();
+      TestRunner runner = new(manager);
+      runner.AddStopCondition(stopCondition);
+      runner.Run();
       Stopwatch waiting = Stopwatch.StartNew();
       // The second run closes its log last, which has to happen before the first run gets its own back.
       while (TestRunner.Active || Logger.GetValue(null) != null)

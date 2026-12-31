@@ -1,0 +1,12 @@
+# The fork's branches, in the order they are merged onto phil/develop: the build first, then the test runner's
+# features, then the fork's own tooling. A branch starts from upstream, or, if it can't work without
+# another branch, says "from" and comes after that one.
+
+fork/rimworld-1.6    # building for RimWorld 1.6 as well as 1.7, and the build in general
+fork/fixture-names   # registering fixtures and telling them apart
+fork/test-runs       # how a test run behaves and reports: startup, window, audio, retries, durations, logged errors
+fork/skipped-tests   # reporting fixtures that fail outside their tests, and the tests skipped for it
+fork/test-plans      # test plans and their child processes
+fork/several-runs from fork/test-plans   # several test runs in one launch: command line, log, exit code
+fork/test-adapter    # the adapter for dotnet test and IDEs, and its tests
+fork/tooling         # CLAUDE.md and .claude/; always last

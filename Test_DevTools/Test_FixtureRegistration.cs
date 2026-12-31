@@ -13,6 +13,7 @@ internal class Test_FixtureRegistration
 {
   private const string NullArgumentsLogged = "^Unable to register .*argument array.* is null";
   private const string SourceExceptionLogged = "^Unable to register .*source.* threw an exception";
+  private const string MissingSourceLogged = "^Unable to register .*ParametersSource.* (is empty|was not found)";
 
   [Test]
   private void ArgumentsWithTheSameTextEachGetAFixture()
@@ -104,6 +105,15 @@ internal class Test_FixtureRegistration
 
     Assert.AreEqual(0, fixtures.Length);
     AssertLogged($"{nameof(ThrowingSourceForTheConstructor)}..ctor", SourceExceptionLogged);
+  }
+
+  [ErrorsAllowed(MissingSourceLogged)]
+  [TestCase(nameof(MissingSources.FromEmptyName))]
+  [TestCase(nameof(MissingSources.FromUnknownName))]
+  private void SourceThatDoesNotExistGivesNoArguments(string methodName)
+  {
+    Assert.IsNull(TestExtensions.ExtractParameters(typeof(MissingSources).GetMethod(methodName)));
+    AssertLogged($"{nameof(MissingSources)}.{methodName}.", MissingSourceLogged);
   }
 
   private static void AssertLogged(string method, string pattern = NullArgumentsLogged)
@@ -261,6 +271,17 @@ internal class Test_FixtureRegistration
   {
     public ThrowingSourceForTheConstructor(
       [ParametersSource(typeof(ThrowingSources), nameof(ThrowingSources.Throws))] object value)
+    {
+    }
+  }
+
+  private class MissingSources
+  {
+    public void FromEmptyName([ParametersSource("")] object value)
+    {
+    }
+
+    public void FromUnknownName([ParametersSource("NoSuchMember")] object value)
     {
     }
   }

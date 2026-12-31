@@ -194,7 +194,8 @@ public static class TestExtensions
     {
       if (sourceName.NullOrEmpty())
       {
-        Log.Error("Unable to fetch parameters, empty function name.");
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The name in its ParametersSource attribute is empty.");
+        args = null;
         return;
       }
       // Try field first, then fall back to iterator function
@@ -211,7 +212,9 @@ public static class TestExtensions
       MethodInfo sourceMethod = AccessTools.Method(sourceType, sourceName);
       if (sourceMethod == null)
       {
-        Log.Error($"Unable to fetch parameters. Member \"{sourceType}::{sourceName} not found.");
+        Log.Error($"Unable to register {type.Name}.{method.Name}. The member that its ParametersSource attribute " +
+          $"names, {sourceType}::{sourceName}, was not found.");
+        args = null;
         return;
       }
       IEnumerable objects = (IEnumerable)sourceMethod.Invoke(null, []);

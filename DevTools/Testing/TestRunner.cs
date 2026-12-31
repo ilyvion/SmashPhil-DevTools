@@ -30,10 +30,6 @@ public sealed class TestRunner
 
   private TestFilter testFilter = new();
 
-#if v1_7
-  private int tcpPort;
-  private string tcpSessionId;
-#endif
   private Map currentMap;
   private TransitionState state = TransitionState.Idle;
 
@@ -55,6 +51,15 @@ public sealed class TestRunner
 
   internal static bool AutosaveHeld => Active && !AllowsAutosave(Test.Current);
 
+  /// <summary>
+  /// Result of the last run, once it has finished.
+  /// </summary>
+  internal RunResult Result { get; private set; }
+
+#if v1_7
+  internal TcpBridge Tcp { get; set; }
+#endif
+
   private bool StopRequested { get; set; }
 
   public void AddFilter(TestFilter filter)
@@ -66,14 +71,6 @@ public sealed class TestRunner
   {
     testFilter += function;
   }
-
-#if v1_7
-  public void AddTcpConnection(int port, string sessionId)
-  {
-    tcpPort = port;
-    tcpSessionId = sessionId;
-  }
-#endif
 
   public void AddTestActions(ITestActions testActions)
   {
@@ -99,20 +96,9 @@ public sealed class TestRunner
 
   public void Run()
   {
-    LongEventHandler.ExecuteWhenFinished(delegate
-    {
-      // Only 1 test routine can be active at a time. Tests must run on the main thread due to 
-      // Unity's lack of thread safety. If multiple tests are ran at the same time, it would need
-      // to be in a separate process.
-      if (Active)
-      {
-        Log.Error("Trying to start test runner when one is already in progress.");
-        return;
-      }
-
-      StopRequested = false;
-      CoroutineObject.Instance.StartCoroutine(TestRoutine(testFilter));
-    });
+    TestRunSequence sequence = new(exitAtEnd: false);
+    sequence.Add(this, "tests", "Test runner");
+    sequence.Start();
   }
 
   public static void StopIfActive()
@@ -125,20 +111,19 @@ public sealed class TestRunner
     StopRequested = true;
   }
 
-  private IEnumerator TestRoutine(TestFilter filter)
+  /// <summary>
+  /// Runs the tests from the main menu and returns to it. The log must be enabled.
+  /// </summary>
+  /// <param name="requireTests">Whether a selection that matches no test is an error.</param>
+  internal IEnumerator Routine(bool requireTests)
   {
-    Stopwatch stopwatch = new();
-#if v1_7
-    using var tcp = tcpPort != 0 ? new TcpBridge(tcpPort, tcpSessionId, stopwatch) : null;
-#endif
-    stopwatch.Start();
+    StopRequested = false;
+    Result = RunResult.Incomplete;
+    Stopwatch stopwatch = Stopwatch.StartNew();
 
     ITestConfig config = testManager.Config;
     using ApplicationState appState = new();
 
-    // Enable test logger first, TestFixtureEnabler will invoke state change events which may want
-    // to write to the test log.
-    using DevLog.Enabler logEnabler = new(config.LogConfig);
     using Test.SessionScope session = new(testManager);
     using TestEnabler enabler = new(this);
 
@@ -153,8 +138,6 @@ public sealed class TestRunner
     uint seed = config.Seed ?? (uint)Rand.Int;
     using RandBlockPersistent randBlock = new(seed);
 
-    testManager.OnTestRunnerStart();
-
     DevLog.Write($"Starting tests with seed: {seed}");
     DevLog.WriteLine();
     TestType currentTestType = TestType.MainMenu;
@@ -165,12 +148,13 @@ public sealed class TestRunner
     // tests makes it easier for deciding when a test status can be overwritten by a new result,
     // such as premature skips / failures.
     // ReSharper disable PossibleMultipleEnumeration
-    var tests = filter.MatchesFrom(testManager.TestFixtures);
-    if (DevHarmony.Args is { exitOnFinish: true } args && !tests.Any())
+    var tests = testFilter.MatchesFrom(testManager.TestFixtures);
+    if (requireTests && !tests.Any())
     {
-      CommandRunner.NothingToRun(args, "No tests matched the selection.");
+      CommandRunner.LogNothingToRun("No tests matched the selection.");
       yield break;
     }
+    using ManagerScope managerScope = new(testManager);
     ResetAll(tests);
     foreach ((ITestFixture fixture, List<ITestFunction> functions) in tests)
     {
@@ -307,7 +291,7 @@ public sealed class TestRunner
 
             report.Add(function);
 #if v1_7
-            tcp?.SendResult(function);
+            Tcp?.SendResult(function);
 #endif
 
             if (ShouldStop(function))
@@ -342,7 +326,7 @@ public sealed class TestRunner
       if (fixture.Status is Status.Failed && !functions.Any(function => function.Status is Status.Failed))
       {
         // No test result tells the test adapter that the run failed.
-        tcp?.SendResult(fixture);
+        Tcp?.SendResult(fixture);
       }
 #endif
       Test.LogResults(fixture, functions);
@@ -359,7 +343,8 @@ public sealed class TestRunner
     }
     stopwatch.Stop();
     DevLog.Write($"Tests finished in {stopwatch.ElapsedMilliseconds} ms with {report}");
-    testManager.OnTestRunnerEnd();
+    // Only the fixtures of this run, since an earlier run can have left failures in the manager's others.
+    Result = tests.Any(test => test.Item1.Status is Status.Failed) ? RunResult.Failed : RunResult.Passed;
     yield break;
 
     // Skips the tests of a fixture that failed before any of them could run.
@@ -375,7 +360,7 @@ public sealed class TestRunner
           Test.Current.Status = Status.Skipped;
         }
 #if v1_7
-        tcp?.SendResult(function, reason);
+        Tcp?.SendResult(function, reason);
 #endif
       }
     }
@@ -500,7 +485,7 @@ public sealed class TestRunner
     }
   }
 
-  private IEnumerator LoadMainMenu()
+  internal IEnumerator LoadMainMenu()
   {
     if (Verse.Current.ProgramState != ProgramState.Entry)
     {
@@ -738,6 +723,23 @@ public sealed class TestRunner
       stcDisabler.Dispose();
       Current = null;
       OnTestRunnerStateChange?.Invoke(false);
+    }
+  }
+
+  // Lets the manager clean up after the run, also when an exception aborts it.
+  private readonly struct ManagerScope : IDisposable
+  {
+    private readonly ITestManager manager;
+
+    public ManagerScope(ITestManager manager)
+    {
+      this.manager = manager;
+      manager.OnTestRunnerStart();
+    }
+
+    void IDisposable.Dispose()
+    {
+      manager.OnTestRunnerEnd();
     }
   }
 

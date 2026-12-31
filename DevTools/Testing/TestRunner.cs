@@ -581,12 +581,31 @@ public sealed class TestRunner
           while (LongEventHandler.AnyEventNowOrWaiting)
             yield return null;
         }
+        CloseGameErrorWindows();
         throw new InvalidOperationException("Unable to generate or load the game. Player.log has the reason.");
       }
     }
     finally
     {
       state = TransitionState.Idle;
+    }
+  }
+
+  /// <summary>
+  /// Closes the windows that <see cref="GameAndMapInitExceptionHandlers"/> requests when the game can't generate a map
+  /// or load a save, which would otherwise be open in the next fixture.
+  /// </summary>
+  private static void CloseGameErrorWindows()
+  {
+    // Opens the windows that are still only requested, so that they can be told apart by their titles.
+    DelayedErrorWindowRequest.DelayedErrorWindowRequestOnGUI();
+
+    string generatingTitle = "ErrorWhileGeneratingMapTitle".Translate();
+    string loadingTitle = "ErrorWhileLoadingMapTitle".Translate();
+    foreach (Dialog_MessageBox window in Find.WindowStack.Windows.OfType<Dialog_MessageBox>().ToList())
+    {
+      if (window.title == generatingTitle || window.title == loadingTitle)
+        Find.WindowStack.TryRemove(window, doCloseSound: false);
     }
   }
 

@@ -208,6 +208,7 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
       bool playing = fixtureType == TestType.Playing;
       Expect.AreEqual(playing ? ProgramState.Playing : ProgramState.Entry, RecordsGame.State);
       Expect.AreEqual(playing, RecordsGame.Game != null);
+      Expect.IsFalse(RecordsGame.MessageBoxOpen, "The game's error window is open in the next fixture");
       RecordsGame.Game = null;
     }
 
@@ -337,12 +338,17 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
 
     public static ProgramState State { get; private set; }
 
+    public static bool MessageBoxOpen { get; private set; }
+
     [Test]
     protected void Record()
     {
       HasRun = true;
       Game = Verse.Current.Game;
       State = Verse.Current.ProgramState;
+      // Opens the windows that are still only requested, which the game does in its next OnGUI.
+      DelayedErrorWindowRequest.DelayedErrorWindowRequestOnGUI();
+      MessageBoxOpen = Find.WindowStack.IsOpen<Dialog_MessageBox>();
     }
   }
 

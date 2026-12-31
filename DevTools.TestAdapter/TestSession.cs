@@ -16,6 +16,7 @@ namespace DevTools.TestAdapter;
 internal sealed class TestSession : IDisposable
 {
   private const string TestListFileName = "DevTools_TestList-{0}.txt";
+  private const int GracePeriodMs = 2000;
 
   private readonly RunSettings settings;
   private readonly string packageId;
@@ -102,16 +103,20 @@ internal sealed class TestSession : IDisposable
       return;
     }
 
-    using TcpClient client = await listener.AcceptTcpClientAsync(cts.Token);
+    using TcpClient client = await AcceptGameAsync(listener);
     using StreamReader reader = new(client.GetStream());
-    while (await reader.ReadLineAsync(cts.Token) is { } payload)
+    bool complete = false;
+    while (await ReadLineAsync(reader) is { } payload)
     {
       var testEvent = JsonSerializer.Deserialize<TestMessage>(payload);
       if (testEvent.SessionId != sessionId)
         throw new InvalidOperationException("Receiving data from wrong session id.");
 
       if (testEvent.MessageType is MessageType.SessionComplete)
+      {
+        complete = true;
         break;
+      }
 
       if (!testsByName.TryGetValue(testEvent.FullName, out TestCase testCase))
       {
@@ -122,7 +127,47 @@ internal sealed class TestSession : IDisposable
       }
       handle.RecordResult(ToTestResult(testEvent, testCase));
     }
+    if (!complete)
+    {
+      // A crashed game loses its connection before its process has ended.
+      await Task.WhenAny(process.WaitForExitAsync(cts.Token), Task.Delay(GracePeriodMs, cts.Token));
+      cts.Token.ThrowIfCancellationRequested();
+      throw new InvalidOperationException(process.HasExited
+        ? $"RimWorld exited{ExitCodeText()} before all tests had finished."
+        : "RimWorld closed its connection to the test adapter before all tests had finished.");
+    }
     await process.WaitForExitAsync(cts.Token);
+  }
+
+  private async Task<TcpClient> AcceptGameAsync(TcpListener listener)
+  {
+    Task<TcpClient> accept = listener.AcceptTcpClientAsync(cts.Token).AsTask();
+    await Task.WhenAny(accept, process.WaitForExitAsync(cts.Token));
+    // A game that connected right before it exited can have its exit noticed first.
+    if (await Task.WhenAny(accept, Task.Delay(GracePeriodMs, cts.Token)) == accept)
+      return await accept;
+
+    cts.Token.ThrowIfCancellationRequested();
+    throw new InvalidOperationException($"RimWorld exited{ExitCodeText()} before it connected to the test adapter.");
+  }
+
+  /// <returns>Null at the end of the connection, whether the game closed it or crashed.</returns>
+  private async Task<string> ReadLineAsync(StreamReader reader)
+  {
+    try
+    {
+      return await reader.ReadLineAsync(cts.Token);
+    }
+    catch (IOException)
+    {
+      return null;
+    }
+  }
+
+  private string ExitCodeText()
+  {
+    // Only available for a process that this one started, which the debugger's isn't.
+    return runContext.IsBeingDebugged ? "" : $" with code {process.ExitCode}";
   }
 
   private static TestResult ToTestResult(TestMessage testEvent, TestCase testCase)

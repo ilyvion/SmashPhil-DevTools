@@ -135,9 +135,9 @@ internal static class CommandRunner
       return result;
 
     result.mod = mod;
-    if (FindRepeatedPlan(result.Runs) is { } repeatedPlan)
+    if (FindRepeatedPlan(result.Runs) is { } repeatedPlanError)
     {
-      NothingToRun(result, $"Test plan {repeatedPlan} is given more than once.");
+      NothingToRun(result, repeatedPlanError);
       return result;
     }
     TestRunSequence sequence = new(result.exitOnFinish);
@@ -158,14 +158,25 @@ internal static class CommandRunner
   }
 
   /// <summary>
-  /// The name of the first test plan that an earlier run already has, or null. The logs of a plan's child processes are
-  /// named after the plan, so a second run of it would overwrite those of the first.
+  /// The error for the first test plan whose child processes would overwrite the logs of an earlier run's, or null. The
+  /// logs are named after the plan, so this is the same plan again, or one whose name gives the same file name.
   /// </summary>
   internal static string FindRepeatedPlan(IEnumerable<Run> runs)
   {
-    // Ignores case like TestPlanManager.FindPlan.
-    HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
-    return runs.Select(run => run.TestPlan).FirstOrDefault(name => name != null && !names.Add(name));
+    // Ignores case like TestPlanManager.FindPlan and some file systems.
+    Dictionary<string, string> plansByLog = new(StringComparer.OrdinalIgnoreCase);
+    foreach (string plan in runs.Select(run => run.TestPlan).Where(plan => plan != null))
+    {
+      string log = TestProcess.GetLogSuffix(plan, 0, includePlan: true);
+      if (plansByLog.TryGetValue(log, out string earlierPlan))
+      {
+        return earlierPlan.EqualsIgnoreCase(plan)
+          ? $"Test plan {plan} is given more than once."
+          : $"Test plans {earlierPlan} and {plan} can't run in the same launch, since their child logs have the same name.";
+      }
+      plansByLog.Add(log, plan);
+    }
+    return null;
   }
 
   private static bool TryAddRun(TestRunSequence sequence, ModContentPack mod, Run run, out string error)

@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -33,6 +35,46 @@ internal class Test_TcpBridge
   {
     TestMessage message = SentAfter(static () => { });
     Assert.IsNull(message.Message);
+  }
+
+  [TestCase(typeof(Test_FailingFixtures.ConstructorThrows))]
+  [TestCase(typeof(Test_FailingFixtures.SettingsThrow))]
+  private IEnumerator SendsTheReasonOfAFixtureThatCannotBeCreated(Type failing)
+  {
+    TcpListener listener = new(IPAddress.Loopback, port: 0);
+    listener.Start();
+    try
+    {
+      yield return new SecondRun().Run(TestType.MainMenu, [failing, typeof(Test_FailingFixtures.Passes)],
+        ((IPEndPoint)listener.LocalEndpoint).Port);
+
+      Assert.IsTrue(listener.Pending(), "The run has connected");
+      using TcpClient client = listener.AcceptTcpClient();
+      client.ReceiveTimeout = 5000;
+      using StreamReader reader = new(client.GetStream());
+      List<string> results = [];
+      while (reader.ReadLine() is { } line)
+      {
+        TestMessage message = JsonSerializer.Deserialize<TestMessage>(line);
+        results.Add(message.MessageType is MessageType.TestResult
+          ? $"{message.Status} {message.Name}: {message.Message}"
+          : message.MessageType.ToString());
+      }
+
+      const string test = nameof(Test_FailingFixtures.Passes.Record);
+      string[] expected =
+      [
+        $"Skipped {test}: Fixture is broken",
+        $"Failed {failing.Name}: Fixture is broken",
+        $"Passed {test}: ",
+        nameof(MessageType.SessionComplete)
+      ];
+      Assert.AreEqual(string.Join("\n", expected), string.Join("\n", results));
+    }
+    finally
+    {
+      listener.Stop();
+    }
   }
 
   /// <summary>

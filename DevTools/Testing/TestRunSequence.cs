@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using UnityEngine;
 using Verse;
 
@@ -18,13 +19,17 @@ internal sealed class TestRunSequence
 
   private readonly List<Entry> runs = [];
   private readonly bool exitAtEnd;
+  private readonly bool failFast;
 
   private int tcpPort;
   private string tcpSessionId;
 
-  public TestRunSequence(bool exitAtEnd)
+  /// <param name="exitAtEnd">Whether to quit the game after the last run.</param>
+  /// <param name="failFast">Whether the first failure ends the run it is in and leaves out the runs after it.</param>
+  public TestRunSequence(bool exitAtEnd, bool failFast = false)
   {
     this.exitAtEnd = exitAtEnd;
+    this.failFast = failFast;
   }
 
   /// <param name="runner">Runner with the tests to execute.</param>
@@ -32,6 +37,10 @@ internal sealed class TestRunSequence
   /// <param name="endLabel">Start of the line that has the run's result.</param>
   public void Add(TestRunner runner, string description, string endLabel)
   {
+    if (failFast)
+    {
+      runner.AddStopCondition(static testCase => testCase.Status == Status.Failed);
+    }
     runs.Add(new Entry(runner, description, endLabel));
   }
 
@@ -82,10 +91,10 @@ internal sealed class TestRunSequence
     // The log of a test plan's child process is also its parent's, which has lines like these of its own.
     bool isAnnounced = runs.Count > 1 && !TestProcess.IsChild;
     HashSet<string> startedLogs = [];
-    RunResult total = RunResult.Passed;
-    for (int i = 0; i < runs.Count; i++)
+    RunProgress progress = new(runs.Count, failFast);
+    while (progress.MoveNext())
     {
-      Entry run = runs[i];
+      Entry run = runs[progress.Index];
       TestRunner runner = run.runner;
       Logger.Config logConfig = runner.testManager.Config.LogConfig;
 
@@ -94,7 +103,7 @@ internal sealed class TestRunSequence
       using DevLog.Enabler logEnabler = new(logConfig, append: !startedLogs.Add(logConfig.FullPath));
       if (isAnnounced)
       {
-        DevLog.Write($"Test run {i + 1} of {runs.Count}: {run.description}");
+        DevLog.Write($"Test run {progress.Index + 1} of {runs.Count}: {run.description}");
         DevLog.WriteLine();
       }
       runner.Tcp = tcp;
@@ -112,28 +121,58 @@ internal sealed class TestRunSequence
         yield return GuardedRoutine.Run(runner.LoadMainMenu(),
           ex => Log.Error($"Exception thrown loading main menu.\n{SafeFormat.Exception(ex)}"));
       }
-      total = Combine(total, result);
+      progress.Finish(result);
 
-      if (!exitAtEnd)
-        continue;
-
-      if (result != RunResult.Incomplete)
+      if (exitAtEnd && result != RunResult.Incomplete)
       {
         DevLog.Write($"{run.endLabel} finished. Result: {result}");
       }
-      if (isAnnounced && i == runs.Count - 1)
+      if (!isAnnounced || progress.HasNext)
+        continue;
+
+      if (progress.Index < runs.Count - 1)
       {
-        DevLog.Write($"{EndLabel} finished. Result: {total}");
+        DevLog.Write($"Left out after a failure: {string.Join(", ",
+          runs.Skip(progress.Index + 1).Select(leftOut => leftOut.description))}");
+      }
+      if (exitAtEnd)
+      {
+        DevLog.Write($"{EndLabel} finished. Result: {progress.Total}");
       }
     }
 
     if (exitAtEnd)
     {
-      Application.Quit(ExitCode(total));
+      Application.Quit(ExitCode(progress.Total));
     }
     else
     {
-      (runs[runs.Count - 1].runner.testManager as IDevToolWithMenu)?.OpenMenu();
+      (runs[progress.Index].runner.testManager as IDevToolWithMenu)?.OpenMenu();
+    }
+  }
+
+  /// <summary>
+  /// Which of several runs is the current one, and the result of those that have finished.
+  /// </summary>
+  internal sealed class RunProgress(int count, bool failFast)
+  {
+    public int Index { get; private set; } = -1;
+
+    public RunResult Total { get; private set; } = RunResult.Passed;
+
+    public bool HasNext => Index < count - 1 && !(failFast && Total == RunResult.Failed);
+
+    public bool MoveNext()
+    {
+      if (!HasNext)
+        return false;
+      Index++;
+      return true;
+    }
+
+    public void Finish(RunResult result)
+    {
+      Total = Combine(Total, result);
     }
   }
 

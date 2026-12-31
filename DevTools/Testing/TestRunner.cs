@@ -353,7 +353,7 @@ public sealed class TestRunner
     }
   }
 
-  private bool ShouldStop(ITestCase testCase)
+  internal bool ShouldStop(ITestCase testCase)
   {
     foreach (StopOnTest condition in stopConditions)
     {

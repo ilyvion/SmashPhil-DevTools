@@ -91,6 +91,54 @@ internal class Test_CommandLineRuns
   }
 
   [Test]
+  private void FailFastAppliesToTheWholeCommandLine()
+  {
+    Expect.IsFalse(CommandRunner.Parse(["game", "--test", "--exit"]).failFast);
+    foreach (string[] args in new string[][]
+    {
+      ["game", "--fail-fast", "--test", "--where", "A", "--test-plan", "One"],
+      ["game", "--test", "--fail-fast", "--where", "A", "--test-plan", "One"],
+      ["game", "--test", "--where", "A", "--test-plan", "One", "--fail-fast"]
+    })
+    {
+      CommandRunner.Result result = CommandRunner.Parse(args);
+      Expect.IsTrue(result.failFast);
+      Expect.AreEqual("Unit::A: Plan:One::", Describe(result));
+    }
+  }
+
+  [Test]
+  private void FailFastLeavesOutTheRunsAfterAFailure()
+  {
+    Expect.AreEqual(2, StartedRuns(failFast: true, RunResult.Passed, RunResult.Failed, RunResult.Passed));
+    Expect.AreEqual(3, StartedRuns(failFast: false, RunResult.Passed, RunResult.Failed, RunResult.Passed));
+  }
+
+  [Test]
+  private void FailFastGoesOnAfterARunWithoutTests()
+  {
+    Expect.AreEqual(3, StartedRuns(failFast: true, RunResult.Incomplete, RunResult.Passed, RunResult.Passed));
+    Expect.AreEqual(2, StartedRuns(failFast: true, RunResult.Incomplete, RunResult.Failed, RunResult.Passed));
+  }
+
+  [Test]
+  private void FailFastEndsARunAtItsFirstFailedTest()
+  {
+    Expect.IsTrue(StopsAt(Status.Failed, failFast: true));
+    Expect.IsFalse(StopsAt(Status.Passed, failFast: true));
+    Expect.IsFalse(StopsAt(Status.Skipped, failFast: true));
+    Expect.IsFalse(StopsAt(Status.Failed, failFast: false));
+  }
+
+  [Test]
+  private void ChildOfATestPlanInheritsFailFast()
+  {
+    Expect.AreEqual("--fail-fast", InheritedFlags("--test --exit", "game", "--test-plan", "One", "--fail-fast"));
+    Expect.AreEqual("", InheritedFlags("--test --exit --fail-fast", "game", "--test-plan", "One", "--fail-fast"));
+    Expect.AreEqual("", InheritedFlags("--test --exit", "game", "--test-plan", "One"));
+  }
+
+  [Test]
   private void ChildLogsOfSeveralPlansHaveDifferentNames()
   {
     Expect.AreEqual("-child0", TestProcess.GetLogSuffix("One", 0, includePlan: false));
@@ -136,6 +184,32 @@ internal class Test_CommandLineRuns
   private static int ExitCode(params RunResult[] results)
   {
     return TestRunSequence.ExitCode(results.Aggregate(RunResult.Passed, TestRunSequence.Combine));
+  }
+
+  private static int StartedRuns(bool failFast, params RunResult[] results)
+  {
+    TestRunSequence.RunProgress progress = new(results.Length, failFast);
+    int started = 0;
+    while (progress.MoveNext())
+    {
+      started++;
+      progress.Finish(results[progress.Index]);
+    }
+    return started;
+  }
+
+  private static bool StopsAt(Status status, bool failFast)
+  {
+    TestRunner runner = new(testManager: null);
+    new TestRunSequence(exitAtEnd: true, failFast).Add(runner, "unit tests", "Test runner");
+    ITestCase testCase = new TestFixture(Test.Current.TestCase.Module, typeof(Test_CommandLineRuns), TestType.MainMenu);
+    testCase.Status = status;
+    return runner.ShouldStop(testCase);
+  }
+
+  private static string InheritedFlags(string jobArgs, params string[] parentArgs)
+  {
+    return string.Join(" ", TestProcess.FlagsToInherit(jobArgs, parentArgs));
   }
 
   // Each run as "type:plan:filter:test file".

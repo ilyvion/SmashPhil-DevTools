@@ -34,6 +34,48 @@ public sealed class TestSessionTests : IDisposable
     AssertResultRecorded();
   }
 
+  // VS Code drops results from an assembly that it didn't start, such as the game's copy.
+  [Fact]
+  public async Task ResultOfAnUnselectedTestBelongsToTheSelectedTestsAssembly()
+  {
+    session.LoadTests([new TestCase("Fixture.Other", new Uri(AdapterInfo.ExecutorUri), "/ide/bin/Tests.dll")]);
+
+    await Run(StandInGame.Behavior.Complete);
+
+    AssertResultRecorded();
+    Assert.Equal("/ide/bin/Tests.dll", handle.Results[0].TestCase.Source);
+  }
+
+  [Fact]
+  public async Task ResultInARunOfAWholeAssemblyBelongsToThatAssembly()
+  {
+    session.AddSource("/ide/bin/Tests.dll");
+
+    await Run(StandInGame.Behavior.Complete);
+
+    AssertResultRecorded();
+    Assert.Equal("/ide/bin/Tests.dll", handle.Results[0].TestCase.Source);
+  }
+
+  // An IDE takes the last part of the name for the test and the rest for its class.
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task ResultOfAFixtureIsNamedLikeATestInIt(bool selected)
+  {
+    if (selected)
+    {
+      session.LoadTests([
+        new TestCase("Fixture.Test.NeverRuns", new Uri(AdapterInfo.ExecutorUri), "/ide/bin/Tests.dll")
+      ]);
+    }
+
+    await Run(StandInGame.Behavior.CompleteWithFailedFixture);
+
+    Assert.Equal(["Fixture.Test.NeverRuns", "Fixture.Test.Test"],
+      handle.Results.ConvertAll(result => result.TestCase.FullyQualifiedName));
+  }
+
   [Fact]
   public async Task ExitBeforeConnectingFailsTheRun()
   {

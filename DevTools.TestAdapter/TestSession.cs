@@ -25,6 +25,7 @@ internal sealed class TestSession : IDisposable
 
   private readonly List<string> arguments = [];
   private readonly Dictionary<string, TestCase> testsByName = [];
+  private readonly Dictionary<string, string> sourcesByFileName = [];
   private Process process;
   private CancellationTokenSource cts;
   
@@ -58,9 +59,18 @@ internal sealed class TestSession : IDisposable
     {
       stream.WriteLine(test.DisplayName);
       testsByName[test.DisplayName] = test;
+      AddSource(test.Source);
     }
     arguments.Add($"--test-file {tempFile}");
     OnSessionEnd += () => File.Delete(tempFile);
+  }
+
+  /// <summary>
+  /// Adds a test assembly of this run. The game loads its own copy of it, but an IDE drops results from that path.
+  /// </summary>
+  public void AddSource(string source)
+  {
+    sourcesByFileName[Path.GetFileName(source)] = source;
   }
 
   public void AddArg(string arg)
@@ -105,6 +115,7 @@ internal sealed class TestSession : IDisposable
 
     using TcpClient client = await AcceptGameAsync(listener);
     using StreamReader reader = new(client.GetStream());
+    List<string> receivedNames = [];
     bool complete = false;
     while (await ReadLineAsync(reader) is { } payload)
     {
@@ -120,11 +131,17 @@ internal sealed class TestSession : IDisposable
 
       if (!testsByName.TryGetValue(testEvent.FullName, out TestCase testCase))
       {
-        testCase = new TestCase(testEvent.FullName, new Uri(AdapterInfo.ExecutorUri), testEvent.Source)
+        string source = sourcesByFileName.GetValueOrDefault(Path.GetFileName(testEvent.Source) ?? "", testEvent.Source);
+        // A failed fixture has a result of its own, sent after its tests'. An IDE takes the last part of a name for the
+        // test and the rest for its class, so the fixture's result is named like a test in it.
+        bool isFixture = receivedNames.Exists(name => name.StartsWith($"{testEvent.FullName}.", StringComparison.Ordinal));
+        string fullName = isFixture ? $"{testEvent.FullName}.{testEvent.Name}" : testEvent.FullName;
+        testCase = new TestCase(fullName, new Uri(AdapterInfo.ExecutorUri), source)
         {
           DisplayName = testEvent.Name
         };
       }
+      receivedNames.Add(testEvent.FullName);
       handle.RecordResult(ToTestResult(testEvent, testCase));
     }
     if (!complete)

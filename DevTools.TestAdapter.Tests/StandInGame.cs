@@ -33,6 +33,19 @@ internal static class StandInGame
     {
       client.Connect(IPAddress.Loopback, int.Parse(ValueOf(args, "--port")));
       using StreamWriter writer = new(client.GetStream()) { AutoFlush = true };
+      if (behavior is Behavior.CompleteWithFailedFixture)
+      {
+        // The result after it, Fixture.Test, is then that of a fixture.
+        writer.WriteLine(JsonSerializer.Serialize(new TestMessage
+        {
+          SessionId = sessionId,
+          MessageType = MessageType.TestResult,
+          Name = "NeverRuns",
+          FullName = "Fixture.Test.NeverRuns",
+          Status = Status.Skipped,
+          Source = "/game/Mods/Mod/Tests.dll"
+        }));
+      }
       writer.WriteLine(JsonSerializer.Serialize(new TestMessage
       {
         SessionId = sessionId,
@@ -40,12 +53,12 @@ internal static class StandInGame
         Name = "Test",
         FullName = "Fixture.Test",
         Status = Status.Passed,
-        Source = "Tests.dll"
+        Source = "/game/Mods/Mod/Tests.dll"
       }));
       if (behavior is Behavior.CrashDuringTests)
         return CrashExitCode;
 
-      if (behavior is Behavior.Complete)
+      if (behavior is Behavior.Complete or Behavior.CompleteWithFailedFixture)
       {
         writer.WriteLine(JsonSerializer.Serialize(new TestMessage
         {
@@ -69,6 +82,7 @@ internal static class StandInGame
   public enum Behavior
   {
     Complete,
+    CompleteWithFailedFixture,
     CrashBeforeConnecting,
     CrashDuringTests,
     DisconnectAndStayOpen,

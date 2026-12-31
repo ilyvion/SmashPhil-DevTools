@@ -62,6 +62,10 @@ internal sealed class TestExecutor : ITestExecutor2
     {
       RunSettings settings = new(runContext.RunSettings);
       session = new TestSession(settings, runContext);
+      foreach (string source in sources)
+      {
+        session.AddSource(source);
+      }
       string filter = string.Join(" || ", sources.Select(source =>
         $"Module == {Path.GetFileNameWithoutExtension(source)}"));
 

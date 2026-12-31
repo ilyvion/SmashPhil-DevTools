@@ -214,6 +214,11 @@ public sealed class TestRunner
           {
             yield return GuardedRoutine.Run(ChangeSceneRoutine(currentTestType, fixture, fxtSettings),
               onSceneChangeException);
+            // LoadMainMenu doesn't pass on the exception that kept it from leaving the game.
+            if (currentTestType != TestType.Playing && Verse.Current.ProgramState != ProgramState.Entry)
+            {
+              sceneChangeFailed = true;
+            }
           }
         }
 

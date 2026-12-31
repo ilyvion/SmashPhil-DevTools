@@ -89,13 +89,82 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     }
   }
 
+  [TestFixture(TestType.Playing)]
+  [TestDescription("A fixture that can't get to the main menu fails without running its tests in the loaded game.")]
+  internal class Test_MainMenuFailsDuringRun(
+    [Parameters(TestType.MainMenu, TestType.PostGameExit)] TestType fixtureType) : IWorldGeneration
+  {
+    private const string Reason = "Going to the main menu fails once on purpose";
+
+    private static int attempts;
+
+    WorldGenerationSettings IWorldGeneration.WorldGenerationSettings { get; } = new();
+
+    [Test, ErrorsAllowed("^Exception thrown loading main menu", Reason)]
+    private IEnumerator OnlyTheNextFixtureRuns()
+    {
+      Expect.IsTrue(Verse.Current.ProgramState == ProgramState.Playing, "A game is loaded");
+      RecordsGame.HasRun = false;
+      NeverReachesMainMenu.HasRun = false;
+      attempts = 0;
+
+      using (new ScopedMethodHook(AccessTools.Method(typeof(GenScene), nameof(GenScene.GoToMainMenu)),
+        prefix: new HarmonyMethod(typeof(Test_MainMenuFailsDuringRun), nameof(ThrowOnSecondAttempt))))
+      {
+        // A PostGameExit fixture generates a game by itself, a MainMenu fixture only with settings for it.
+        Type failing = fixtureType == TestType.MainMenu
+          ? typeof(NeverReachesMainMenuFromNewWorld)
+          : typeof(NeverReachesMainMenu);
+        yield return RunInner(fixtureType, failing, typeof(RecordsGame));
+      }
+
+      Expect.IsTrue(attempts > 1, "The second run has tried to go to the main menu from the game it generated");
+      Expect.IsFalse(NeverReachesMainMenu.HasRun, "The fixture that didn't get to the main menu has run");
+      Expect.IsTrue(RecordsGame.HasRun, "The next fixture has run");
+      Expect.AreEqual(ProgramState.Entry, RecordsGame.State);
+      RecordsGame.Game = null;
+    }
+
+    // The first attempt is the second run leaving the game of the first.
+    private static void ThrowOnSecondAttempt()
+    {
+      if (++attempts == 2)
+        throw new InvalidOperationException(Reason);
+    }
+
+    private class NeverReachesMainMenu
+    {
+      public static bool HasRun { get; set; }
+
+      [Test]
+      protected void Record()
+      {
+        HasRun = true;
+      }
+    }
+
+    private class NeverReachesMainMenuFromNewWorld : NeverReachesMainMenu, IWorldGeneration
+    {
+      WorldGenerationSettings IWorldGeneration.WorldGenerationSettings { get; } = new();
+    }
+  }
+
   private static IEnumerator RunInner(Type type, TestType testType)
   {
-    TestFixture fixture = new(Test.Current.TestCase.Module, type, testType) { Args = [] };
-    fixture.AddFromType(type);
+    return RunInner(testType, type);
+  }
+
+  private static IEnumerator RunInner(TestType testType, params Type[] types)
+  {
+    ITestFixture[] fixtures = Array.ConvertAll(types, ITestFixture (type) =>
+    {
+      TestFixture fixture = new(Test.Current.TestCase.Module, type, testType) { Args = [] };
+      fixture.AddFromType(type);
+      return fixture;
+    });
     // The log of the second run would otherwise replace that of the first.
     string logFolder = Path.Combine(Path.GetTempPath(), $"DevTools_{Guid.NewGuid():N}");
-    Manager manager = new(fixture, logFolder);
+    Manager manager = new(fixtures, logFolder);
 
     object[] outerState = Array.ConvertAll(RunState, static field => field.GetValue(null));
     try
@@ -151,13 +220,13 @@ internal class Test_RunInsideGame([Parameters(TestType.MainMenu, TestType.Playin
     MapGenerationSettings IMapGeneration.MapGenerationSettings => MapGenerationSettings.Default;
   }
 
-  private class Manager(ITestFixture fixture, string logFolder) : ITestManager
+  private class Manager(ITestFixture[] fixtures, string logFolder) : ITestManager
   {
     public string ConfigName => null;
 
     public ITestConfig Config { get; } = new TestConfig { log = new Testing.Logger.Config { folder = logFolder } };
 
-    public IEnumerable<ITestFixture> TestFixtures { get; } = [fixture];
+    public IEnumerable<ITestFixture> TestFixtures { get; } = fixtures;
 
     public void RunAll()
     {

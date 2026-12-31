@@ -7,4 +7,5 @@ fork/fixture-names   # registering fixtures and telling them apart
 fork/test-runs       # how a test run behaves and reports: startup, window, audio, retries, durations, logged errors
 fork/skipped-tests from fork/rimworld-1.6   # reporting fixtures that fail outside their tests, and the tests skipped for it
 fork/test-plans      # test plans and their child processes
+fork/several-runs from fork/skipped-tests, fork/test-plans   # several test runs in one launch: command line, log, exit code
 fork/tooling         # CLAUDE.md and .claude/; always last

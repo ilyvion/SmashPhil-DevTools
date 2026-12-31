@@ -14,7 +14,7 @@ Additional instructions: $ARGUMENTS
 
 `develop` is `phil/develop`'s HEAD with the `fork/*` branches merged onto it, and nothing else. The branches are never rebased, so their commits keep their hashes. `develop` gets new ones at each rebuild.
 
-`branches.txt` in this folder lists the branches in the order they are merged, with the theme of each. Every rebuild follows it, so `develop` keeps the same shape. `fork/<name> from fork/<other>` marks a branch that starts from another one. It must always contain that branch's latest commits, so they are merged into it: `commit` does this for every branch that is behind, and `sync` does only this. A rebuild stops while a branch is behind. The script stops when the list and the branches that exist differ.
+`branches.txt` in this folder lists the branches in the order they are merged, with the theme of each. Every rebuild follows it, so `develop` keeps the same shape. `fork/<name> from fork/<other>` marks a branch that starts from another one, and `from fork/<a>, fork/<b>` one that starts from a merge of several. It must always contain those branches' latest commits, so they are merged into it: `commit` does this for every branch that is behind, and `sync` does only this. A rebuild stops while a branch is behind. The script stops when the list and the branches that exist differ.
 
 `fork_branches.py` in this folder does the mechanical part. Run it with `--help` for its options. `RW` below is `/home/alex/Documents/Projects/RimWorld`.
 
@@ -26,12 +26,12 @@ The commit goes to the branch the change belongs to, and that branch is then mer
 2. Choose the branch:
    - **It improves or fixes something the fork added:** the branch that added it. `git log --oneline phil/develop..fork/<name> -- <path>` shows which one has the commits.
    - **It is new, but fits a theme in `branches.txt`:** that theme's branch.
-   - **It belongs to none of them:** a new branch. Add it to `branches.txt` with its theme: after the branch it starts from, if any, and before `fork/tooling`, which stays last. Otherwise put it after the existing ones, and don't reorder those. Pass `--new` in step 3, or `--new fork/<other>` if the change needs code from another branch, which its line in `branches.txt` then names with `from fork/<other>`. Then commit `branches.txt` to `fork/tooling` in the same way.
+   - **It belongs to none of them:** a new branch. Add it to `branches.txt` with its theme: after the branch it starts from, if any, and before `fork/tooling`, which stays last. Otherwise put it after the existing ones, and don't reorder those. Pass `--new` in step 3, or `--new fork/<other>` if the change needs code from another branch, which its line in `branches.txt` then names with `from fork/<other>`. If it needs code from several, name them all in both places (`--new fork/<a> fork/<b>`). Then commit `branches.txt` to `fork/tooling` in the same way.
 3. Commit with the script instead of `git commit`. List every changed file, new and deleted ones included:
    ```bash
    .claude/skills/fork-branches/fork_branches.py commit fork/<name> -m "<message>" -- <path>...
    ```
-   If the change doesn't apply to the branch, it needs code from another branch: use that branch, or a new one that starts from it. A change that belongs to several branches is one commit per branch, each with its own files.
+   If the change doesn't apply to the branch, it needs code from another branch: use that branch, or a new one that starts from it, or from several. A change that belongs to several branches is one commit per branch, each with its own files.
 
    If the script stops after the commit because a branch that starts from this one conflicts with it, the commit is made, but that branch is behind. Follow the printed steps before anything else.
 4. Update the reference docs as `CLAUDE.md` says.

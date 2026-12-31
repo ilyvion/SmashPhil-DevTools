@@ -111,7 +111,7 @@ Describe current behavior only, without history. Fix older mistakes you come acr
 
 ### 6. Report
 
-Don't push, and don't commit in rimworld-utils, unless the user asks. When they ask for a push: the branches and tags are pushed normally, and `develop` needs `git push --force-with-lease origin develop`.
+Don't push, and don't commit in rimworld-utils, unless the user asks. When they ask for a push: the branches and tags are pushed normally. `develop`, and a branch that replaces one of the same name on `origin`, need `git push --force-with-lease origin <branch>`. Push the replaced branch's `retired/<name>` first.
 
 Report:
 

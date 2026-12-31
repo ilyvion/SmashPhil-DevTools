@@ -35,7 +35,7 @@ public interface ITestManager
 	void OnTestRunnerStart();
 
 	/// <summary>
-	/// TestRunner callback when a test run has finished.
+	/// TestRunner callback when a test run has finished or was aborted by an exception.
 	/// </summary>
 	void OnTestRunnerEnd();
 }

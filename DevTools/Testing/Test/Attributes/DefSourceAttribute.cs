@@ -34,7 +34,9 @@ public class DefsSourceAttribute : Attribute
   public DefsSourceAttribute(Type type, string filterName, params string[] packageIds)
   {
     OnlyFromMods = packageIds;
-    Filter = AccessTools.Method(type, filterName);
+    HasFilter = true;
+    FilterType = type;
+    FilterName = filterName;
   }
 
   /// <summary>
@@ -43,7 +45,19 @@ public class DefsSourceAttribute : Attribute
   internal string[] OnlyFromMods { get; }
 
   /// <summary>
-  /// Optional method used to filter defs.
+  /// Whether the attribute names a method used to filter defs.
   /// </summary>
-  internal MethodInfo Filter { get; }
+  internal bool HasFilter { get; }
+
+  internal Type FilterType { get; }
+
+  internal string FilterName { get; }
+
+  /// <summary>
+  /// Looks up the method used to filter defs. Returns null if it doesn't exist, and throws if its name is ambiguous.
+  /// </summary>
+  internal MethodInfo FindFilter()
+  {
+    return AccessTools.Method(FilterType, FilterName);
+  }
 }

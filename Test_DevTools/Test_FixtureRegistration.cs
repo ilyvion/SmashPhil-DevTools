@@ -13,7 +13,7 @@ internal class Test_FixtureRegistration
 {
   private const string NullArgumentsLogged = "^Unable to register .*argument array.* is null";
   private const string SourceExceptionLogged = "^Unable to register .*source.* threw an exception";
-  private const string MissingSourceLogged = "^Unable to register .*ParametersSource.* (is empty|was not found)";
+  private const string MissingSourceLogged = "^Unable to register .*(Parameters|Defs)Source.* (is empty|was not found)";
 
   [Test]
   private void ArgumentsWithTheSameTextEachGetAFixture()
@@ -76,6 +76,7 @@ internal class Test_FixtureRegistration
   [TestCase(nameof(ThrowingSources.FromMethodWithParameters))]
   [TestCase(nameof(ThrowingSources.FromDefsWithFilterThatThrows))]
   [TestCase(nameof(ThrowingSources.FromDefsWithFilterThatReturnsNoBool))]
+  [TestCase(nameof(ThrowingSources.FromDefsWithAmbiguousFilter))]
   private void SourceThatThrowsGivesNoArguments(string methodName)
   {
     Assert.IsNull(TestExtensions.ExtractParameters(typeof(ThrowingSources).GetMethod(methodName)));
@@ -110,6 +111,8 @@ internal class Test_FixtureRegistration
   [ErrorsAllowed(MissingSourceLogged)]
   [TestCase(nameof(MissingSources.FromEmptyName))]
   [TestCase(nameof(MissingSources.FromUnknownName))]
+  [TestCase(nameof(MissingSources.FromDefsWithEmptyFilterName))]
+  [TestCase(nameof(MissingSources.FromDefsWithUnknownFilter))]
   private void SourceThatDoesNotExistGivesNoArguments(string methodName)
   {
     Assert.IsNull(TestExtensions.ExtractParameters(typeof(MissingSources).GetMethod(methodName)));
@@ -169,7 +172,7 @@ internal class Test_FixtureRegistration
 #pragma warning restore DT0008
 
   // The classes whose sources throw have no [TestFixture] for the same reason.
-#pragma warning disable DT0007
+#pragma warning disable DT0007, DT0010
   private class ThrowingSources
   {
     public static readonly object[] NullField = null;
@@ -206,6 +209,16 @@ internal class Test_FixtureRegistration
     public static string FilterReturnsNoBool(Def def)
     {
       return def.defName;
+    }
+
+    public static bool AmbiguousFilter(Def def)
+    {
+      return true;
+    }
+
+    public static bool AmbiguousFilter(ThingDef def)
+    {
+      return true;
     }
 
     [Test]
@@ -255,6 +268,12 @@ internal class Test_FixtureRegistration
     {
     }
 
+    [Test]
+    public void FromDefsWithAmbiguousFilter(
+      [DefsSource(typeof(ThrowingSources), nameof(AmbiguousFilter))] ThingDef def)
+    {
+    }
+
     [SetUp]
     public void SetUp()
     {
@@ -284,8 +303,16 @@ internal class Test_FixtureRegistration
     public void FromUnknownName([ParametersSource("NoSuchMember")] object value)
     {
     }
+
+    public void FromDefsWithEmptyFilterName([DefsSource(typeof(MissingSources), "")] ThingDef def)
+    {
+    }
+
+    public void FromDefsWithUnknownFilter([DefsSource(typeof(MissingSources), "NoSuchMember")] ThingDef def)
+    {
+    }
   }
-#pragma warning restore DT0007
+#pragma warning restore DT0007, DT0010
 
   private sealed class PlainValue;
 

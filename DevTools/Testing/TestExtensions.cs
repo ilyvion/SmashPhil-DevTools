@@ -168,6 +168,18 @@ public static class TestExtensions
 
     void AddArgsFromDefParameter(DefsSourceAttribute attribute)
     {
+      MethodInfo filter = null;
+      if (attribute.HasFilter)
+      {
+        filter = attribute.FindFilter();
+        if (filter == null)
+        {
+          Log.Error($"Unable to register {type.Name}.{method.Name}. The filter that its DefsSource attribute names, " +
+            $"{attribute.FilterType}::{attribute.FilterName}, was not found.");
+          args = null;
+          return;
+        }
+      }
       HashSet<string> allowedPackageIds = !attribute.OnlyFromMods.NullOrEmpty() ?
           attribute.OnlyFromMods.ToHashSet() :
           null;
@@ -179,7 +191,7 @@ public static class TestExtensions
           continue;
         // Invoked via reflection, the return value could be null or mistyped. Better to let the exception throw than
         // fail this check silently.
-        if (attribute.Filter != null && !(bool)attribute.Filter.Invoke(null, [def])!)
+        if (filter != null && !(bool)filter.Invoke(null, [def])!)
           continue;
 
         if (allowedPackageIds == null ||
